@@ -60,7 +60,11 @@ import com.yunx.app.data.update.UpdateChecker
 import com.yunx.app.util.DesktopActions
 
 /** QQ 交流群群号（关于页入口；桌面端无 mqqapi scheme 保证，点击复制群号供用户在 QQ 中搜索） */
-private const val QQ_GROUP = "635207650"
+// ★ Mac 移植：mac 上 QQ 群换 Mac 版交流群（1121753821）；Windows 构建保留原作者群
+private val QQ_GROUP: String by lazy {
+    if (System.getProperty("os.name", "").lowercase().contains("mac")) "1121753821"
+    else "635207650"
+}
 
 /**
  * 关于云析页：应用介绍、支持平台、功能特性、技术栈与免责声明。
@@ -108,13 +112,9 @@ fun AboutScreen(
             InfoCard(
                 icon = Icons.Outlined.Cloud,
                 title = "应用简介",
-                description = "云析（YunX）是一款网盘分享链接 + 视频链接解析与高速下载工具。" +
-                    "粘贴分享链接或视频短链，登录账号后即可浏览内容、在线预览并直接高速下载；" +
-                    "也支持磁力 / BT 种子 / ed2k 等 P2P 链接下载。\n" +
-                    "Windows 桌面端：YunX-Desktop 基于 Compose Multiplatform 构建，" +
-                    "在安卓版能力之上补齐桌面交互（右键菜单、文件夹整夹下载、可拖动窗口）。"
+                description = "本项目是基于 tidain/YunX-Desktop（Windows 桌面版，源于安卓版云析）的 macOS 移植版，" +
+                    "我们作为 Mac 版贡献者维护。"
             )
-            
 
             // ---------- 支持平台 ----------
             PlatformCard()
@@ -150,7 +150,7 @@ fun AboutScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "云析 v$versionName · Made with ❤ and deepseek",
+                text = "云析 v$versionName · Made with ❤ and GPT&Claude",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.outline,
                 modifier = Modifier
@@ -172,20 +172,20 @@ private fun AppHeader(versionName: String) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Image(
-            painter = painterResource("about_icon.png"),
+            painter = painterResource("icon.png"),
             contentDescription = "云析图标",
             modifier = Modifier.size(88.dp)
         )
         Spacer(modifier = Modifier.height(14.dp))
         Text(
-            text = "云析",
+            text = "云析 Mac 版",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.SemiBold
         )
         Spacer(modifier = Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "YunX-Desktop · v$versionName",
+                text = "YunX-Desktop-For-Mac · v$versionName",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -252,11 +252,10 @@ private fun PlatformCard() {
         "139 网盘" to Icons.Outlined.Cloud,
         "123云盘" to Icons.Outlined.Cloud,
         "115网盘" to Icons.Outlined.Cloud,
-        "光鸭云盘" to Icons.Outlined.Cloud,
         "蓝奏云" to Icons.Outlined.Cloud,
         "蓝奏云优享版" to Icons.Outlined.Cloud
     )
-    val videoPlatforms = listOf("哔哩哔哩", "小红书", "抖音", "微博", "快手", "AcFun", "Pixiv")
+    val videoPlatforms = listOf("哔哩哔哩", "小红书", "抖音", "微博", "快手", "AcFun")
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CardIcon(Icons.Outlined.Storage)
@@ -340,8 +339,8 @@ private fun PlatformCard() {
 @Composable
 private fun FeatureCard() {
     val features = listOf(
-        "网盘分享解析" to "夸克 / UC / 迅雷 / 百度 / 139 / 123 / 115 / 光鸭 / 蓝奏云 / 蓝奏云优享版 分享直链识别",
-        "视频链接解析" to "哔哩哔哩 / 小红书 / 抖音 / 微博 / 快手 / AcFun / Pixiv；短链、口令、整段文案均可",
+        "网盘分享解析" to "夸克 / UC / 迅雷 / 百度 / 139 / 123 / 115 / 蓝奏云 / 蓝奏云优享版 分享直链识别",
+        "视频链接解析" to "哔哩哔哩 / 小红书 / 抖音 / 微博 / 快手 / AcFun；短链、口令、整段文案均可",
         "高速分片下载" to "多线程并发 + 断点续传 + 慢连接自动换线；B 站高清分轨两轨并行后自动合轨",
         "P2P 下载" to "磁力 / BT 种子 / ed2k 电驴链接交给 Gopeed 引擎下载；支持本地种子文件、Tracker 服务器管理与 DHT 开关",
         "在线预览" to "ffplay 直读直链、真·边下边播（HLS 原生支持）；没装 FFmpeg 时回退内置播放器并可一键下载",
@@ -391,7 +390,11 @@ private fun FeatureCard() {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TechCard() {
-    val techs = listOf("Kotlin", "Compose Multiplatform", "Material 3", "SQLite", "OkHttp", "FFmpeg", "JavaFX Media", "JCEF")
+    val techs = listOf(
+        "Kotlin", "Compose Multiplatform", "Material 3", "SQLite", "OkHttp", "FFmpeg", "JavaFX Media", "JCEF",
+        // Mac 移植版新增：AppKit 经 JNA 调用、osascript 拉起原生对话框、Gopeed 的 mac 内核
+        "macOS AppKit (JNA)", "osascript 原生对话框", "Gopeed mac 内核"
+    )
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CardIcon(Icons.Outlined.Code)
@@ -598,7 +601,7 @@ private fun GitHubCard() {
 private fun DesktopRepoCard() {
     Card(
         onClick = {
-            DesktopActions.openUrl("https://github.com/tidain/YunX-Desktop")
+            DesktopActions.openUrl("https://github.com/chnpenn/YunX-Desktop-For-Mac")
         },
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -634,7 +637,7 @@ private fun DesktopRepoCard() {
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "github.com/tidain/YunX-Desktop",
+                    text = "github.com/chnpenn/YunX-Desktop-For-Mac",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

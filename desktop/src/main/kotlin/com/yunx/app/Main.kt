@@ -26,6 +26,7 @@ import com.yunx.app.util.SingleInstance
 import com.yunx.app.util.TrayManager
 import com.yunx.app.util.Win32PopupMenu
 import com.yunx.app.util.WindowFx
+import com.yunx.app.util.WindowsTitleBar
 import androidx.compose.ui.graphics.toComposeImageBitmap
 
 // WindowExceptionHandler 在 Compose 1.7 仍标注为实验 API；本项目锁 1.7.3，用它是为了
@@ -249,6 +250,32 @@ fun main(args: Array<String>) {
                 com.yunx.app.ui.components.PreviewFullscreen.window = window
                 // 剪贴板分享链接弹窗：主窗口引用用于「主窗口失焦时才弹」判断 + 「打开」时切回前台
                 ClipboardLinkController.mainWindow = mainWindow
+                // ★ Mac 移植：文件对话框的父窗口（原生面板定位依赖它，缺省会跑到屏幕外）
+                DesktopActions.mainWindow = mainWindow
+                // ★ 诊断：记录所有鼠标按下与窗口焦点事件（排查「首次点击被吞」）
+                runCatching {
+                    java.awt.Toolkit.getDefaultToolkit().addAWTEventListener({ ev ->
+                        when (val e = ev) {
+                            is java.awt.event.MouseEvent -> if (e.id == java.awt.event.MouseEvent.MOUSE_PRESSED) {
+                                com.yunx.app.util.Log.i(
+                                    "YunX-ClickDiag",
+                                    "AWT press@${e.xOnScreen},${e.yOnScreen} src=${e.source?.javaClass?.simpleName} " +
+                                        "winFocused=${mainWindow?.isFocused}"
+                                )
+                            }
+                            is java.awt.event.WindowEvent -> when (e.id) {
+                                java.awt.event.WindowEvent.WINDOW_GAINED_FOCUS ->
+                                    com.yunx.app.util.Log.i("YunX-ClickDiag", "WINDOW_GAINED_FOCUS ${(e.window as? java.awt.Frame)?.title}")
+                                java.awt.event.WindowEvent.WINDOW_LOST_FOCUS ->
+                                    com.yunx.app.util.Log.i("YunX-ClickDiag", "WINDOW_LOST_FOCUS ${(e.window as? java.awt.Frame)?.title}")
+                                java.awt.event.WindowEvent.WINDOW_ACTIVATED ->
+                                    com.yunx.app.util.Log.i("YunX-ClickDiag", "WINDOW_ACTIVATED ${(e.window as? java.awt.Frame)?.title}")
+                                java.awt.event.WindowEvent.WINDOW_DEACTIVATED ->
+                                    com.yunx.app.util.Log.i("YunX-ClickDiag", "WINDOW_DEACTIVATED ${(e.window as? java.awt.Frame)?.title}")
+                            }
+                        }
+                    }, java.awt.AWTEvent.MOUSE_EVENT_MASK or java.awt.AWTEvent.WINDOW_EVENT_MASK)
+                }
             }
             // 「上次关闭位置」/「自定义」还原：用 AWT 屏幕像素坐标，避开 WindowState 的 dp/density 换算。
             // 只在启动时执行一次；记录的坐标不可见（如副屏被拔掉）时不动，交给平台默认位置。
@@ -260,13 +287,75 @@ fun main(args: Array<String>) {
                         restoreWindowPosition(window as? java.awt.Frame, com.yunx.app.data.prefs.SettingsRepository().windowCustomPosition)
                 }
             }
+            // ★ Mac 移植：主动把窗口变成 key window（获得键盘焦点）。
+            //   mac 上 JCEF 是阻塞式初始化（窗口显示前先起 Chromium，数秒），期间 app 已激活；
+            //   窗口真正出现时 macOS 不一定把它设为 key——用户「第一次点击」会被系统拿去激活窗口
+            //   （click-through 保护），落到控件上要等第二次。
+            //   三段式修复：① Java 层 toFront+requestFocus；② 原生层 [NSApp activateIgnoringOtherApps:]
+            //   激活应用；③ `open -a` 自我唤起（LaunchServices，最可靠，兼把主窗口带回最前）。
+            //   窗口显示初期有竞态，150/400/900ms 各试一轮。
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                if (System.getProperty("os.name", "").lowercase().contains("mac")) {
+                    val appBundle = System.getProperty("jpackage.app-path")?.let { p ->
+                        java.io.File(p).parentFile?.parentFile
+                            ?.takeIf { it.isDirectory && it.name.endsWith(".app") }
+                    }
+                    // 启动期持续校正窗口焦点：首个 8 秒内每 500ms 检查一次 window.isFocused，
+                    // 未获得焦点就重新 toFront+requestFocus（含 NSApp 激活兜底）。
+                    // 原因：窗口出现初期 key 状态未稳定时，用户的第一次点击会被 macOS
+                    // 拿去激活窗口（click-through 保护），表现为「要点两次」。
+                    var hadFocus = false
+                    repeat(16) {
+                        kotlinx.coroutines.delay(500)
+                        if (!window.isFocused) {
+                            runCatching {
+                                window.toFront()
+                                window.requestFocus()
+                            }
+                            runCatching { com.yunx.app.util.MacAppActivation.activateIgnoringOtherApps() }
+                            if (appBundle != null) {
+                                runCatching { ProcessBuilder("open", "-a", appBundle.absolutePath).start() }
+                            }
+                        } else {
+                            hadFocus = true
+                            if (it > 4) return@LaunchedEffect // 已稳定获得焦点，提前结束
+                        }
+                    }
+                    if (!hadFocus) {
+                        com.yunx.app.util.Log.w("YunX-Focus", "启动 8 秒内窗口始终未获得焦点")
+                    }
+                }
+            }
             // 窗口出现后再后台启动 JCEF，登录页通过 browserReady 状态自动切换
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 JcefHolder.initInBackground()
                 // 预热抖音解析用的隐藏浏览器：实测单次解析耗时几乎全在 Chromium
                 // 冷启动与 acrawler 挑战上（诊断日志 1.8~9.4s），提前把浏览器与站点
                 // Cookie 热起来，用户真正粘贴链接时即可省掉这段冷启动。
-                HeadlessWebView.prewarm("https://www.douyin.com/")
+                // ★ Mac 移植：JCEF 的隐藏浏览器曾创建 0×0 原生窗口抢走 key 状态
+                //   （首次点击被吞的元凶之一）。处理：启动期只做零尺寸窗口防御性清理，
+                //   **预热延迟到 30 秒后**再执行——此时主窗口已稳定为 key，即使预热产生
+                //   副作用窗口也不会干扰用户交互；预热仍能省掉首次抖音解析的冷启动。
+                if (!System.getProperty("os.name", "").lowercase().contains("mac")) {
+                    HeadlessWebView.prewarm("https://www.douyin.com/")
+                } else {
+                    // 防御性清理：万一 JCEF 初始化仍产生了零尺寸窗口，隐藏并移出屏幕，
+                    // 避免它继续抢 key 状态（对已存在窗口做一次收尾处理）
+                    kotlinx.coroutines.delay(3000)
+                    runCatching {
+                        java.awt.Window.getWindows().forEach { w ->
+                            if (w.width <= 1 && w.height <= 1 && w !== window) {
+                                runCatching {
+                                    w.isVisible = false
+                                    w.focusableWindowState = false
+                                }
+                            }
+                        }
+                    }
+                    // 启动 30 秒后再预热：此时主窗口已稳定获得 key，用户交互不再受影响
+                    kotlinx.coroutines.delay(30_000)
+                    runCatching { HeadlessWebView.prewarm("https://www.douyin.com/") }
+                }
             }
             // 启动淡入：窗口 displayable 后压 0 → 等内容就绪 → 渐入
             androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -274,32 +363,50 @@ fun main(args: Array<String>) {
                     (window as? java.awt.Frame)?.let { WindowFx.scheduleFadeIn(it) }
                 }
             }
-            // 系统托盘：JNA 调 Win32 TrackPopupMenu（原生菜单，中文正常，暗色跟随系统）
+            // 系统托盘：Windows 走 JNA 调 Win32 TrackPopupMenu（原生菜单，中文正常，暗色跟随系统）；
+            // ★ Mac 移植：mac 菜单栏托盘图标是「点开菜单」模型，走 AWT PopupMenu 回退
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 TrayManager.loadTrayIcon()?.let { icon ->
-                    TrayManager.install(
-                        image = icon,
-                        onLeftClick = { DesktopActions.bringWindowToFront(mainWindow) },
-                        onRightClick = { x, y ->
-                            val cmd = Win32PopupMenu.show(
-                                items = listOf(
-                                    "显示主窗口" to 1,
-                                    "-" to 0,
-                                    "退出" to 2
-                                ),
-                                x = x, y = y
-                            )
-                            when (cmd) {
-                                1 -> DesktopActions.bringWindowToFront(mainWindow)
-                                2 -> {
+                    if (WindowsTitleBar.isWindows) {
+                        TrayManager.install(
+                            image = icon,
+                            onLeftClick = { DesktopActions.bringWindowToFront(mainWindow) },
+                            onRightClick = { x, y ->
+                                val cmd = Win32PopupMenu.show(
+                                    items = listOf(
+                                        "显示主窗口" to 1,
+                                        "-" to 0,
+                                        "退出" to 2
+                                    ),
+                                    x = x, y = y
+                                )
+                                when (cmd) {
+                                    1 -> DesktopActions.bringWindowToFront(mainWindow)
+                                    2 -> {
+                                        saveWindowPosition(mainWindow)
+                                        val w = mainWindow
+                                        if (w != null) WindowFx.fadeOutThen(w) { exitApplication() }
+                                        else exitApplication()
+                                    }
+                                }
+                            }
+                        )
+                    } else {
+                        TrayManager.installWithMenu(
+                            image = icon,
+                            items = listOf(
+                                "显示主窗口" to { DesktopActions.bringWindowToFront(mainWindow) },
+                                "-" to {},
+                                "退出" to {
                                     saveWindowPosition(mainWindow)
                                     val w = mainWindow
                                     if (w != null) WindowFx.fadeOutThen(w) { exitApplication() }
                                     else exitApplication()
                                 }
-                            }
-                        }
-                    )
+                            ),
+                            onLeftClick = { DesktopActions.bringWindowToFront(mainWindow) }
+                        )
+                    }
                 }
             }
             ComposeEmptyActivityTheme {
@@ -313,15 +420,26 @@ fun main(args: Array<String>) {
                         else exitApplication()
                     },
                     onMinimizeToTray = {
-                        // 记录当前窗口位置，再隐藏（下次启动「上次关闭位置」可还原）
+                        // 记录当前窗口位置（下次启动「上次关闭位置」可还原）
                         saveWindowPosition(mainWindow)
-                        // 隐藏窗口前先抑制关闭请求，避免 Compose 把 hide 当作 close 重跑逻辑
-                        suppressCloseRequest = true
-                        mainWindow?.isVisible = false
-                        // 延迟解除抑制（确保 hide 事件已消费完毕）
-                        scope.launch {
-                            kotlinx.coroutines.delay(50)
-                            suppressCloseRequest = false
+                        if (System.getProperty("os.name", "").lowercase().contains("mac")) {
+                            // ★ Mac 移植：用系统级「隐藏应用」(Cmd+H 等价) 代替隐藏窗口。
+                            //   理由：① AWT isVisible=false 会被 Compose 状态同步回滚；
+                            //   ② 隐藏窗口后点 Dock 图标唤不回（AWT 不处理 reopen 事件）；
+                            //   ③ NSApp hide 由 macOS 托管——点 Dock 图标必定恢复，是系统级保证。
+                            if (!com.yunx.app.util.MacAppActivation.hideApp()) {
+                                // 原生调用失败时退回最小化到 Dock
+                                mainWindow?.extendedState = java.awt.Frame.ICONIFIED
+                            }
+                        } else {
+                            // 隐藏窗口前先抑制关闭请求，避免 Compose 把 hide 当作 close 重跑逻辑
+                            suppressCloseRequest = true
+                            mainWindow?.isVisible = false
+                            // 延迟解除抑制（确保 hide 事件已消费完毕）
+                            scope.launch {
+                                kotlinx.coroutines.delay(50)
+                                suppressCloseRequest = false
+                            }
                         }
                     }
                 )

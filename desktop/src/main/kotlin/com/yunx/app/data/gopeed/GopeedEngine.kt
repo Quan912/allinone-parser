@@ -71,8 +71,11 @@ object GopeedEngine {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/116.0.0.0 Safari/537.36"
 
-    /** 启动后等待 HTTP API 就绪的上限（毫秒）；冷启动解压/建库一般 1-3 秒 */
-    private const val READY_TIMEOUT_MS = 20_000L
+    /**
+     * 启动后等待 HTTP API 就绪的上限（毫秒）。
+     * ★ mac 首次运行未签名内核会触发 Gatekeeper 校验（实测可达 20-60s），20s 会误报超时。
+     */
+    private const val READY_TIMEOUT_MS = 60_000L
 
     /** 停止时等待进程自行退出的上限（毫秒），超时强杀 */
     private const val STOP_TIMEOUT_MS = 3_000L
@@ -117,8 +120,12 @@ object GopeedEngine {
     /** 应用设置（读取「下载线程数 / 代理」用于下发引擎运行配置；Preferences 句柄复用一份） */
     private val settings: SettingsRepository by lazy { SettingsRepository() }
 
-    /** 内核可执行文件 */
-    fun exeFile(): File = File(File(engineDir(), BIN_DIR_NAME), EXE_NAME)
+    /** 内核可执行文件（★ Mac 移植：mac 上不带 .exe 后缀） */
+    fun exeFile(): File = File(File(engineDir(), BIN_DIR_NAME), exeName())
+
+    /** ★ Mac 移植：内核可执行文件名按平台区分 */
+    private fun exeName(): String =
+        if (System.getProperty("os.name", "").lowercase().contains("mac")) "gopeed" else EXE_NAME
 
     /** 引擎存储目录（bolt 数据库） */
     private fun storageDir(): File = File(engineDir(), "storage")
@@ -147,6 +154,7 @@ object GopeedEngine {
      * 从内核压缩包 / 可执行文件导入内核，支持：
      * - `.zip`（官方 `gopeed-web-<ver>-windows-amd64.zip`）：在包内按名找 `gopeed.exe`（任意层级）；
      * - `.exe`：直接作为内核拷入。
+     * ★ Mac 移植：mac 包（`gopeed-web-<ver>-macos-arm64.zip`）里的可执行文件叫 `gopeed`（无后缀）。
      * 导入前会先停掉正在运行的引擎（否则 exe 被占用、写入失败）。
      * @return 安装后的内核文件
      */
@@ -156,6 +164,8 @@ object GopeedEngine {
         if (_state.value == State.RUNNING) stop()
         val target = exeFile()
         target.parentFile?.mkdirs()
+        val isMac = System.getProperty("os.name", "").lowercase().contains("mac")
+        val kernelName = if (isMac) "gopeed" else EXE_NAME
 
         val name = archive.name.lowercase()
         if (name.endsWith(".zip")) {
@@ -164,7 +174,7 @@ object GopeedEngine {
                 var entry = zip.nextEntry
                 while (entry != null) {
                     val entryName = entry.name.replace('\\', '/')
-                    if (!entry.isDirectory && entryName.substringAfterLast('/').equals(EXE_NAME, ignoreCase = true)) {
+                    if (!entry.isDirectory && entryName.substringAfterLast('/').equals(kernelName, ignoreCase = true)) {
                         target.outputStream().buffered().use { out -> zip.copyTo(out) }
                         found = true
                         break
@@ -173,7 +183,20 @@ object GopeedEngine {
                 }
             }
             if (!found) {
-                throw IllegalStateException("压缩包里没有找到 $EXE_NAME（请使用 Gopeed 官方 windows-amd64 包）")
+                throw IllegalStateException("压缩包里没有找到 $kernelName（请使用 Gopeed 官方内核包）")
+            }
+            // ★ Mac 移植：解出的二进制补执行位与 ad-hoc 签名（未签名的二进制 macOS 拒绝执行）
+            if (isMac) {
+                runCatching {
+                    java.nio.file.Files.setPosixFilePermissions(
+                        target.toPath(),
+                        java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x")
+                    )
+                }
+                runCatching {
+                    ProcessBuilder("codesign", "--force", "--sign", "-", target.absolutePath)
+                        .start().waitFor()
+                }
             }
         } else {
             archive.copyTo(target, overwrite = true)
@@ -225,6 +248,7 @@ object GopeedEngine {
                 .redirectError(ProcessBuilder.Redirect.appendTo(log))
             val p = pb.start()
             process = p
+            startedAtMs = System.currentTimeMillis()
             port = localPort
             registerShutdownHook()
             if (!awaitReady()) {
@@ -238,7 +262,9 @@ object GopeedEngine {
                     "引擎进程已退出（退出码 $exitCode），未能提供 HTTP 服务；" +
                         "详见子进程日志 ${log.absolutePath}"
                 } else {
-                    "启动超时（${READY_TIMEOUT_MS / 1000}s 内未响应 /api/v1/info），详见 ${log.absolutePath}"
+                    "启动超时（${READY_TIMEOUT_MS / 1000}s 内未响应 /api/v1/info）。" +
+                        "mac 首次运行内核需要通过系统安全校验，可稍等几秒再次点击「重启引擎」重试；" +
+                        "详见子进程日志 ${log.absolutePath}"
                 }
                 lastError = detail
                 throw IllegalStateException(detail)
@@ -311,16 +337,31 @@ object GopeedEngine {
     /** 取一个本机空闲端口（先探测再释放；与引擎实际绑定之间存在极小竞态，失败会重启重试） */
     private fun pickFreePort(): Int = ServerSocket(0).use { it.localPort }
 
-    /** 轮询 `/api/v1/info` 直到引擎就绪 */
+    /**
+     * 轮询 `/api/v1/info` 直到引擎就绪。
+     * ★ mac 上未签名内核首次运行会触发 Gatekeeper 校验（实测 20-60s 甚至更久）：
+     *   只要进程还活着就继续等（上限 READY_TIMEOUT_MS），不要提前杀——
+     *   校验完成前杀掉再重启只会重新排队校验，死循环。
+     */
     private fun awaitReady(): Boolean {
         val deadline = System.currentTimeMillis() + READY_TIMEOUT_MS
+        var gatekeeperWarned = false
         while (System.currentTimeMillis() < deadline) {
-            process?.let { if (!it.isAlive) return false }
+            process?.let {
+                if (!it.isAlive) return false
+                // 进程活着但 30s 还没就绪：大概率是 Gatekeeper 在校验，记一条日志提示耐心等
+                if (!gatekeeperWarned && System.currentTimeMillis() - startedAtMs > 30_000L) {
+                    gatekeeperWarned = true
+                    Log.i(TAG, "引擎进程存活但尚未就绪（可能处于 Gatekeeper 安全校验中），继续等待…")
+                }
+            }
             if (runCatching { infoJson() }.isSuccess) return true
             Thread.sleep(200L)
         }
         return false
     }
+
+    private var startedAtMs = 0L
 
     // ---------------------------------------------------------------------------------------------
     // HTTP API

@@ -25,6 +25,10 @@ object DesktopActions {
     /** FOLDERID_Downloads 的 GUID（注册表兜底读取时使用） */
     private const val DOWNLOADS_FOLDER_GUID = "{374DE290-123F-4565-9164-39C4925E467B}"
 
+    /** ★ Mac 移植：macOS 环境（Finder 相关操作走 `open` 命令） */
+    private val isMacOS: Boolean
+        get() = System.getProperty("os.name", "").lowercase().let { it.contains("mac") || it.contains("darwin") }
+
     /** 复制文本到系统剪贴板 */
     fun copyToClipboard(text: String) {
         runCatching {
@@ -62,6 +66,13 @@ object DesktopActions {
     fun revealFile(path: String): Boolean {
         val file = File(path)
         if (!file.exists()) return false
+        // ★ Mac 移植：`open -R` 在 Finder 中定位并选中文件（路径含空格/中文也安全，ProcessBuilder 原样传参）
+        if (isMacOS) {
+            return runCatching {
+                ProcessBuilder("open", "-R", file.absolutePath).start()
+                true
+            }.getOrDefault(false)
+        }
         if (WindowsTitleBar.isWindows) {
             // 返回 HINSTANCE：> 32 表示成功（<= 32 是错误码），失败再退回命令行方式
             val ret = runCatching {
@@ -82,6 +93,13 @@ object DesktopActions {
     fun openDirectory(path: String): Boolean {
         val dir = File(path)
         if (!dir.isDirectory && !dir.mkdirs()) return false
+        // ★ Mac 移植：`open` 在 Finder 中打开目录
+        if (isMacOS) {
+            return runCatching {
+                ProcessBuilder("open", dir.absolutePath).start()
+                true
+            }.getOrDefault(false)
+        }
         return runCatching {
             ProcessBuilder("explorer.exe", dir.absolutePath).start()
             true
@@ -99,6 +117,8 @@ object DesktopActions {
     fun bringWindowToFront(window: Frame?) {
         val w = window ?: return
         runCatching {
+            // ★ Mac 移植：应用可能处于「隐藏」(NSApp hide) 状态，先取消隐藏并激活
+            if (isMacOS) MacAppActivation.unhideAndActivate()
             w.isVisible = true
             if (w.extendedState and Frame.ICONIFIED != 0) {
                 w.extendedState = Frame.NORMAL
@@ -118,6 +138,20 @@ object DesktopActions {
      * 拿不到启动器 exe（开发运行 `gradle run`）时返回 false，由调用方提示手动重启。
      */
     fun restartApp(): Boolean {
+        // ★ Mac 移植：jpackage 的 .app 用 `open -n` 拉起新副本。
+        //   jpackage.app-path 指向 <包>/Contents/MacOS/<名>，向上两级即 .app 包；
+        //   开发运行（gradle run）拿不到 .app 时返回 false，由调用方提示手动重启。
+        //   延迟 2 秒再启动，等本进程把单实例文件锁/数据库句柄放掉。
+        if (isMacOS) {
+            val appBundle = System.getProperty("jpackage.app-path")?.let { p ->
+                File(p).parentFile?.parentFile?.takeIf { it.isDirectory && it.name.endsWith(".app") }
+            } ?: return false
+            return runCatching {
+                // 路径经 $0 传参，避免 sh -c 字符串里的引号/转义问题
+                ProcessBuilder("/bin/sh", "-c", "sleep 2; open -n \"$0\"", appBundle.absolutePath).start()
+                true
+            }.getOrDefault(false)
+        }
         val exe = launcherExe() ?: return false
         return runCatching {
             // 用 cmd 延迟启动：本进程马上就会退出，必须等它把文件句柄都放掉。
@@ -140,6 +174,16 @@ object DesktopActions {
      * @return 是否成功发起
      */
     fun shutdownComputer(seconds: Int = 0): Boolean {
+        // ★ Mac 移植：osascript 触发系统关机（无需 root；首次调用 macOS 会弹自动化授权确认）。
+        //   mac 版暂不支持延迟秒数（AppleScript 无法可靠倒计时，shutdown 命令需要 root），参数忽略。
+        if (isMacOS) {
+            return runCatching {
+                ProcessBuilder(
+                    "osascript", "-e", "tell application \"System Events\" to shut down"
+                ).start()
+                true
+            }.getOrDefault(false)
+        }
         if (!WindowsTitleBar.isWindows) return false
         return runCatching {
             ProcessBuilder("shutdown", "/s", "/t", seconds.coerceAtLeast(0).toString()).start()
@@ -178,17 +222,15 @@ object DesktopActions {
         val isMac = osName.contains("mac") || osName.contains("darwin")
 
         if (isMac) {
-            val dialog = FileDialog(null as Frame?, "选择文件夹", FileDialog.LOAD)
-            dialog.isMultipleMode = false
-            System.setProperty("apple.awt.fileDialogForDirectories", "true")
-            dialog.isVisible = true
-            val dir = dialog.directory
-            val file = dialog.file
-            dialog.dispose()
-            return when {
-                dir == null -> null
-                file == null -> dir
-                else -> File(dir, file).absolutePath
+            // ★ mac：用 osascript 的系统原生面板（位置/外观与原生应用一致）。
+            //   AWT FileDialog 在 jpackage+Compose 下恒定位到屏幕外；JNA 直调 NSOpenPanel
+            //   受 OS 主线程限制不可行。
+            //   回退语义：仅 osascript **无法启动/异常退出**（IOException）才回退 Swing 选择器；
+            //   用户取消返回 null（不回退，否则取消后还会弹第二个对话框）。
+            return try {
+                MacNativeDialogs.pick(directories = true, defaultDir = defaultDownloadDir)
+            } catch (e: java.io.IOException) {
+                swingDirectoryChooser()
             }
         }
 
@@ -203,8 +245,19 @@ object DesktopActions {
         return swingDirectoryChooser()
     }
 
-    /** 旧式 Swing 目录选择器（回退用） */
-    private fun swingDirectoryChooser(): String? = runCatching {
+    /** ★ Mac 移植：隐藏所有零尺寸窗口（幽灵 Frame 会让原生面板定位到屏幕外） */
+    private fun hideZeroSizeWindows() {
+        runCatching {
+            java.awt.Window.getWindows().forEach { w ->
+                if (w.width <= 1 && w.height <= 1) runCatching { w.isVisible = false }
+            }
+        }
+    }
+
+    /** Swing 目录选择器（Windows COM 不可用回退 / mac 主路径）。
+     *  ★ Mac 移植：mac 用它替代 AWT FileDialog（原生面板在 jpackage+Compose 下
+     *    会定位到屏幕外）。必须在 EDT 显示，否则 Swing 也会定位异常。 */
+    private fun swingDirectoryChooser(): String? = onEdt {
         try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) } catch (_: Exception) {}
         val chooser = JFileChooser(FileSystemView.getFileSystemView())
         chooser.fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
@@ -213,11 +266,7 @@ object DesktopActions {
         chooser.approveButtonText = "选择文件夹"
         chooser.currentDirectory = defaultDownloadDir
         val result = chooser.showOpenDialog(null)
-        if (result == JFileChooser.APPROVE_OPTION) {
-            chooser.selectedFile?.absolutePath
-        } else {
-            null
-        }
+        if (result == JFileChooser.APPROVE_OPTION) chooser.selectedFile?.absolutePath else null
     }.getOrNull()
 
     /**
@@ -285,27 +334,104 @@ object DesktopActions {
         return awtSaveFile(defaultName, title)
     }
 
+    /**
+     * ★ Mac 移植：主窗口引用（Main.kt 启动时注册）。
+     * 文件对话框必须以**主窗口**为父；之前用「第一个可见 Frame」可能选到 JCEF 的内部宿主窗口，
+     * 实测会导致对话框被定位到屏幕外（bounds=-250,880, onscreen=false），模态等待中应用像卡死。
+     */
+    @Volatile
+    var mainWindow: Frame? = null
+
+    /**
+     * ★ Mac 移植：给 AWT 文件对话框找父窗口（优先主窗口，其次面积最大的可见 Frame）。
+     */
+    private fun dialogParent(): Frame? {
+        mainWindow?.takeIf { it.isVisible }?.let { return it }
+        return java.awt.Window.getWindows().filterIsInstance<Frame>()
+            .filter { it.isVisible }
+            .maxByOrNull { it.width.toLong() * it.height.toLong() }
+    }
+
+    /**
+     * ★ Mac 移植：在 EDT 上执行并同步等结果（AWT 窗口必须在 EDT 创建/显示）。
+     * 调用方通常在 Dispatchers.IO，直接 show 原生面板会定位错乱。
+     * 已在 EDT 时直接执行，避免 invokeAndWait 死锁。
+     */
+    private fun <T> onEdt(block: () -> T): Result<T> = runCatching {
+        if (javax.swing.SwingUtilities.isEventDispatchThread()) {
+            block()
+        } else {
+            var out: Any? = null
+            var err: Throwable? = null
+            java.awt.EventQueue.invokeAndWait {
+                try {
+                    out = block()
+                } catch (t: Throwable) {
+                    err = t
+                }
+            }
+            err?.let { throw it }
+            @Suppress("UNCHECKED_CAST")
+            out as T
+        }
+    }
+
     /** AWT 旧式文件选择对话框（Windows COM 不可用 / 非 Windows 回退） */
-    private fun awtPickFile(title: String): String? {
-        val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD)
+    private fun awtPickFile(title: String): String? = onEdt {
+        // ★ Mac 移植：mac 走 osascript 系统原生面板，失败回退 JFileChooser
+        if (isMacOS) {
+            val native = try {
+                MacNativeDialogs.pick(directories = false, defaultDir = defaultDownloadDir)
+            } catch (e: java.io.IOException) {
+                null
+            }
+            if (native != null) return@onEdt native
+            try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) } catch (_: Exception) {}
+            val chooser = JFileChooser(FileSystemView.getFileSystemView())
+            chooser.fileSelectionMode = JFileChooser.FILES_ONLY
+            chooser.dialogTitle = title
+            chooser.currentDirectory = defaultDownloadDir
+            return@onEdt if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                chooser.selectedFile?.absolutePath
+            } else null
+        }
+        val dialog = FileDialog(dialogParent(), title, FileDialog.LOAD)
         dialog.isVisible = true
         val dir = dialog.directory
         val file = dialog.file
         dialog.dispose()
-        return if (dir != null && file != null) File(dir, file).absolutePath else null
-    }
+        if (dir != null && file != null) File(dir, file).absolutePath else null
+    }.getOrNull()
 
     /** AWT 旧式另存为对话框（Windows COM 不可用 / 非 Windows 回退） */
-    private fun awtSaveFile(defaultName: String, title: String): String? {
-        val dialog = FileDialog(null as Frame?, title, FileDialog.SAVE)
+    private fun awtSaveFile(defaultName: String, title: String): String? = onEdt {
+        // ★ Mac 移植：mac 走 osascript 原生「另存为」，失败回退 JFileChooser
+        if (isMacOS) {
+            val native = try {
+                MacNativeDialogs.save(defaultName, defaultDir = defaultDownloadDir)
+            } catch (e: java.io.IOException) {
+                null
+            }
+            if (native != null) return@onEdt native
+            try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) } catch (_: Exception) {}
+            val chooser = JFileChooser(FileSystemView.getFileSystemView())
+            chooser.fileSelectionMode = JFileChooser.FILES_ONLY
+            chooser.dialogTitle = title
+            chooser.currentDirectory = defaultDownloadDir
+            chooser.selectedFile = File(defaultDownloadDir, defaultName)
+            return@onEdt if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
+                chooser.selectedFile?.absolutePath
+            } else null
+        }
+        val dialog = FileDialog(dialogParent(), title, FileDialog.SAVE)
         dialog.file = defaultName
         dialog.directory = defaultDownloadDir.absolutePath
         dialog.isVisible = true
         val dir = dialog.directory
         val file = dialog.file
         dialog.dispose()
-        return if (dir != null && file != null) File(dir, file).absolutePath else null
-    }
+        if (dir != null && file != null) File(dir, file).absolutePath else null
+    }.getOrNull()
 
     /**
      * 系统默认下载目录。

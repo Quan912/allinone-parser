@@ -90,7 +90,14 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** QQ 交流群群号（桌面端无 mqqapi scheme 保证，点击复制群号供用户在 QQ 中搜索） */
-private const val QQ_GROUP = "635207650"
+// ★ Mac 移植：mac 上 QQ 群换 Mac 版交流群（1121753821）；Windows 构建保留原作者群
+private val QQ_GROUP: String by lazy {
+    if (System.getProperty("os.name", "").lowercase().contains("mac")) "1121753821"
+    else "635207650"
+}
+
+/** Mac 版交流群群号（Mac 移植版维护者的群，与上游 Windows 群并存展示） */
+private const val MAC_QQ_GROUP = "1121753821"
 
 /** 引导页总页数：欢迎 / 功能特性 / 协议与声明 / 存储与安全 */
 private const val PAGE_COUNT = 4
@@ -280,7 +287,7 @@ private fun WelcomePage() {
     OnboardingPage(centerVertically = true) {
         // 应用图标：圆角 + 投影，形成"浮在 blob 上"的观感
         Image(
-            painter = painterResource("about_icon.png"),
+            painter = painterResource("icon.png"),
             contentDescription = "云析图标",
             modifier = Modifier
                 .size(120.dp)
@@ -289,14 +296,14 @@ private fun WelcomePage() {
 
         Spacer(modifier = Modifier.height(26.dp))
         Text(
-            text = "云析",
+            text = "云析 Mac 版",
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "YunX-Desktop · v$APP_VERSION",
+            text = "YunX-Desktop-For-Mac · v$APP_VERSION",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -310,8 +317,8 @@ private fun WelcomePage() {
 
         Spacer(modifier = Modifier.height(26.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FactChip("10 大网盘")
-            FactChip("7 个视频平台")
+            FactChip("9 大网盘")
+            FactChip("6 个视频平台")
         }
         Spacer(modifier = Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -328,7 +335,8 @@ private fun WelcomePage() {
         GitHubCard()
 
         Spacer(modifier = Modifier.height(12.dp))
-        QQGroupPill()
+        // ★ Mac 移植：只保留 Mac 版交流群（用户要求去掉原作者 Windows 群胶囊）
+        QQGroupPill(label = "Mac 版交流群：$MAC_QQ_GROUP", group = MAC_QQ_GROUP)
     }
 }
 
@@ -353,7 +361,7 @@ private fun FactChip(text: String) {
 private fun GitHubCard() {
     Card(
         onClick = {
-            DesktopActions.openUrl("https://github.com/tidain/YunX-Desktop")
+            DesktopActions.openUrl("https://github.com/chnpenn/YunX-Desktop-For-Mac")
         },
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -388,7 +396,7 @@ private fun GitHubCard() {
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "github.com/tidain/YunX-Desktop",
+                    text = "github.com/chnpenn/YunX-Desktop-For-Mac",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -410,11 +418,11 @@ private fun GitHubCard() {
  * ★ 反馈用全局 Snackbar —— 引导页自己渲染了 GlobalSnackbarHost（见 OnboardingScreen）。
  */
 @Composable
-private fun QQGroupPill() {
+private fun QQGroupPill(label: String, group: String) {
     Card(
         onClick = {
-            DesktopActions.copyToClipboard(QQ_GROUP)
-            SnackbarController.show("QQ 群号已复制：$QQ_GROUP")
+            DesktopActions.copyToClipboard(group)
+            SnackbarController.show("QQ 群号已复制：$group")
         },
         shape = CircleShape,
         colors = CardDefaults.cardColors(
@@ -433,7 +441,7 @@ private fun QQGroupPill() {
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "QQ 群 $QQ_GROUP",
+                text = label,
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
@@ -470,12 +478,12 @@ private fun FeaturesPage() {
         FeatureRow(
             icon = Icons.Outlined.Link,
             title = "一键解析分享链接",
-            description = "夸克 / UC / 迅雷 / 百度 / 139 / 123 / 115 / 光鸭 / 蓝奏云 / 蓝奏云优享版 分享链接自动识别，登录网盘账号后即可解析与下载"
+            description = "夸克 / UC / 迅雷 / 百度 / 139 / 123 / 115 / 蓝奏云 / 蓝奏云优享版 分享链接自动识别，登录网盘账号后即可解析与下载"
         )
         FeatureRow(
             icon = Icons.Outlined.Forum,
             title = "视频链接解析",
-            description = "哔哩哔哩 / 小红书 / 抖音 / 微博 / 快手 / AcFun / Pixiv：短链、口令、整段文案粘贴即解析，可选清晰度、批量下载图集"
+            description = "哔哩哔哩 / 小红书 / 抖音 / 微博 / 快手 / AcFun：短链、口令、整段文案粘贴即解析，可选清晰度、批量下载图集"
         )
         FeatureRow(
             icon = Icons.Outlined.Speed,
@@ -640,7 +648,7 @@ private fun TermsPage() {
             icon = Icons.Outlined.Code,
             title = "开源协议",
             paragraphs = listOf(
-                "本项目基于 GNU AGPL-3.0 协议开源，源码公开于 github.com/tidain/YunX-Desktop。"
+                "本项目基于 GNU AGPL-3.0 协议开源，源码公开于 github.com/chnpenn/YunX-Desktop-For-Mac。"
             )
         )
 

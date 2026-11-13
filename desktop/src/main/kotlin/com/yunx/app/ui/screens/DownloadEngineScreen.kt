@@ -191,6 +191,8 @@ fun DownloadEngineScreen(
             } catch (e: Exception) {
                 progress = null
                 failure = e.message ?: e.javaClass.simpleName
+                // ★ 同时弹 Snackbar：失败卡片在页面底部需要滚动才能看到，顶部 Snackbar 即时可见
+                SnackbarController.show("内核获取失败：${(e.message ?: e.javaClass.simpleName).take(80)}")
             } finally {
                 busy = false
                 provisionJob = null
@@ -243,7 +245,10 @@ fun DownloadEngineScreen(
         }
     }
 
-    /** 切换引擎（切到 Gopeed 前要求内核已导入） */
+    /**
+     * 切换引擎（★ 方案 A 语义：该选择只影响 HTTP 新任务；磁力 / ed2k / 种子任务
+     * 只要内核已导入就自动走 Gopeed，与这里的设置无关。切到 Gopeed 前要求内核已导入）。
+     */
     fun switchEngine(target: String) {
         if (target == SettingsRepository.ENGINE_GOPEED && !GopeedEngine.isInstalled()) {
             SnackbarController.show("请先导入 Gopeed 内核")
@@ -252,8 +257,8 @@ fun DownloadEngineScreen(
         settingsRepo.downloadEngine = target
         currentEngine = target
         SnackbarController.show(
-            if (target == SettingsRepository.ENGINE_GOPEED) "已切换到 Gopeed 引擎（仅影响新任务）"
-            else "已切换到内置下载器（仅影响新任务）"
+            if (target == SettingsRepository.ENGINE_GOPEED) "已选择 Gopeed 处理 HTTP 任务（P2P 任务始终自动走 Gopeed）"
+            else "HTTP 新任务将使用内置下载器（磁力 / ed2k / 种子仍自动走 Gopeed）"
         )
         // ★ 只在「切到 Gopeed 引擎」这一时刻把引擎进程拉起来：下载/导入内核、进入本页都不提前启动。
         // 引擎没起来时读不到核心版本号，属正常（不是失败）。
@@ -353,9 +358,8 @@ fun DownloadEngineScreen(
             EngineCard(
                 icon = { Icon(Icons.Outlined.Memory, contentDescription = null) },
                 title = "内置分片下载器",
-                description = "Range 并发分片、断点续传、自适应分片、慢连接抢占。支持镜像回退与全局限速。",
-                active = currentEngine == SettingsRepository.ENGINE_BUILTIN,
-                onSwitch = { switchEngine(SettingsRepository.ENGINE_BUILTIN) }
+                description = "处理 HTTP 直链任务：Range 并发分片、断点续传、自适应分片、慢连接抢占，支持镜像回退与全局限速。",
+                active = true
             )
 
             Spacer(Modifier.height(12.dp))
@@ -365,10 +369,9 @@ fun DownloadEngineScreen(
                 icon = { Icon(Icons.Outlined.Speed, contentDescription = null) },
                 title = "Gopeed 引擎",
                 badge = "实验性",
-                description = "以独立进程运行官方 Gopeed 内核，由它接管 HTTP 多连接下载。" +
-                    "引擎不支持下载限速、失败重试与镜像回退，GitHub 下载仍走内置引擎。",
-                active = currentEngine == SettingsRepository.ENGINE_GOPEED,
-                onSwitch = { switchEngine(SettingsRepository.ENGINE_GOPEED) }
+                description = "自动处理全部 P2P 任务（磁力 / ed2k / BT 种子，需已安装内核）。" +
+                    "内核安装后按需启动，无需手动管理。不支持下载限速与镜像回退，GitHub 下载仍走内置引擎。",
+                active = false
             ) {
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -434,7 +437,11 @@ fun DownloadEngineScreen(
                                     r.onSuccess {
                                         SnackbarController.show("引擎已重启")
                                         refreshVersion()
-                                    }.onFailure { failure = it.message }
+                                    }.onFailure {
+                                        failure = it.message
+                                        // ★ 失败卡片在页面底部需滚动;同时弹顶部 Snackbar 即时提醒
+                                        SnackbarController.show("引擎启动失败：${(it.message ?: "未知错误").take(60)}")
+                                    }
                                 }
                             },
                             enabled = !busy,
@@ -471,9 +478,10 @@ fun DownloadEngineScreen(
                     }
                 }
 
-                // BT 连接（DHT + tracker）是 Gopeed 引擎专属：只有当前引擎就是 Gopeed 时才显示，
-                // 切到内置下载器时整块隐藏——内置下载器是纯 HTTP Range 实现，这些设置对它毫无作用。
-                if (currentEngine == SettingsRepository.ENGINE_GOPEED) {
+                // BT 连接（DHT + tracker）是 Gopeed 引擎专属设置。
+                // ★ 方案 A：不再依赖「当前引擎选择」判断（引擎设置只管 HTTP 任务），
+                //   只要内核已安装就显示——磁力任务永远由引擎处理，这些设置始终有意义。
+                if (GopeedEngine.isInstalled()) {
                 // ===== BT 连接（磁力 / ed2k / 种子）：DHT + tracker 列表 =====
                 Spacer(Modifier.height(14.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -881,14 +889,17 @@ private fun KernelLinkRow(label: String, url: String, onCopy: (String) -> Unit) 
     }
 }
 
-/** 引擎卡片：标题 + 说明 + 当前状态按钮 + 可选扩展内容 */
+/**
+ * 引擎卡片：标题 + 说明 + 状态徽章 + 可选扩展内容。
+ * ★ 方案 A：不再提供「切换」按钮——HTTP 任务固定走内置，P2P 任务自动走 Gopeed（装内核即生效），
+ *   没有用户可切换的东西；卡片右上角以徽章展示各引擎当前承担的职责。
+ */
 @Composable
 private fun EngineCard(
     icon: @Composable () -> Unit,
     title: String,
     description: String,
     active: Boolean,
-    onSwitch: () -> Unit,
     badge: String? = null,
     content: (@Composable () -> Unit)? = null
 ) {
@@ -908,6 +919,19 @@ private fun EngineCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
+                Spacer(Modifier.width(8.dp))
+                // 职责徽章：本引擎承担的任务类型（方案 A 后固定,不可切换）
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ) {
+                    Text(
+                        text = if (active) "HTTP 任务" else "P2P 任务",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
                 if (badge != null) {
                     Spacer(Modifier.width(8.dp))
                     Surface(
@@ -929,16 +953,6 @@ private fun EngineCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(12.dp))
-            if (active) {
-                Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth()) {
-                    Text("使用中")
-                }
-            } else {
-                OutlinedButton(onClick = onSwitch, modifier = Modifier.fillMaxWidth()) {
-                    Text("切换到此引擎")
-                }
-            }
             content?.invoke()
         }
     }
@@ -963,7 +977,7 @@ private fun KeyValueRow(label: String, value: String) {
 
 private fun engineStateLabel(state: GopeedEngine.State): String = when (state) {
     GopeedEngine.State.NOT_INSTALLED -> "未导入内核"
-    GopeedEngine.State.INSTALLED -> "已导入，未启动"
+    GopeedEngine.State.INSTALLED -> "已就绪（按需自动启动）"
     GopeedEngine.State.RUNNING -> "运行中"
 }
 

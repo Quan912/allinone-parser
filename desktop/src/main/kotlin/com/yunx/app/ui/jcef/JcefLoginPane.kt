@@ -272,31 +272,44 @@ fun JcefLoginPane(
         }
 
         // 底部备选入口
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            AutoImportCookieButton(
-                platform = platform,
-                onImported = onSave,
-                onSaved = onSaved,
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedButton(
-                onClick = onSwitchToPaste,
-                modifier = Modifier.weight(1f)
+        // ★ Mac 移植：「自动导入浏览器 Cookie」整体屏蔽（见 MAC_BROWSER_COOKIE_IMPORT_ENABLED），
+        //   「手动粘贴」也一并隐藏——网页登录 + 自动检测已覆盖主路径，粘贴模式仅在浏览器不可用时
+        //   有意义（不可用时本页会直接报错引导）。恢复时把整段 if 的条件去掉即可。
+        if (MAC_BROWSER_COOKIE_IMPORT_ENABLED || !System.getProperty("os.name", "").lowercase().contains("mac")) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Outlined.ContentPaste, contentDescription = null)
-                Spacer(modifier = Modifier.size(6.dp))
-                Text("手动粘贴")
+                AutoImportCookieButton(
+                    platform = platform,
+                    onImported = onSave,
+                    onSaved = onSaved,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = onSwitchToPaste,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Outlined.ContentPaste, contentDescription = null)
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("手动粘贴")
+                }
             }
         }
     }
 }
 
 private class BrowserHolder(val client: CefClient, val browser: CefBrowser)
+
+/**
+ * ★ Mac 移植：一键导入浏览器 Cookie 的 mac 开关（当前屏蔽）。
+ * 夸克 / UC 两个平台已实测打通（发现 Chrome → Keychain 解密 → 32B 信封剥离 → 校验入库），
+ * 其余平台（百度 / 139 / 115 / 123 / 蓝奏等）的凭证键与校验链路未逐一验证，统一先不放开。
+ * 后续放开：改回 true，或按 platform 白名单（QUARK / UC 先行）精细控制。
+ */
+private const val MAC_BROWSER_COOKIE_IMPORT_ENABLED = false
 
 /**
  * 从全局 Cookie 管理器收集目标域 Cookie；必需键齐全时返回 "k=v; ..." 串。
@@ -352,6 +365,15 @@ fun AutoImportCookieButton(
     onSaved: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // ★ Mac 移植：一键导入浏览器 Cookie 在 mac 上整体屏蔽（仅夸克/UC 实测可用，
+    //   其余平台的凭证格式与校验未验证通过，点导入只会得到「没有凭证」的困扰）。
+    //   ★ 放开方式：把下面的开关改回 true 即可；想只放开部分平台，可改为按 platform 白名单判断。
+    if (System.getProperty("os.name", "").lowercase().contains("mac") &&
+        !MAC_BROWSER_COOKIE_IMPORT_ENABLED
+    ) {
+        return
+    }
+
     val scope = rememberCoroutineScope()
     var show by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
@@ -362,17 +384,28 @@ fun AutoImportCookieButton(
         scope.launch {
             scanning = true
             errorMsg = null
-            val found = withContext(Dispatchers.IO) {
-                val domains = BrowserCookieImporter.domainSuffixes(platform)
-                BrowserCookieImporter.discoverBrowsers().mapNotNull { browser ->
-                    BrowserCookieImporter.importFrom(browser, domains)
+            com.yunx.app.util.Log.i("YunX-Cookie-UI", "scan() 开始 platform=$platform")
+            try {
+                val found = withContext(Dispatchers.IO) {
+                    val domains = BrowserCookieImporter.domainSuffixes(platform)
+                    BrowserCookieImporter.discoverBrowsers()
+                        .also { com.yunx.app.util.Log.i("YunX-Cookie-UI", "发现 ${it.size} 个浏览器: ${it.joinToString { b -> b.id }}") }
+                        .mapNotNull { browser ->
+                            runCatching { BrowserCookieImporter.importFrom(browser, domains) }
+                                .onFailure { com.yunx.app.util.Log.w("YunX-Cookie-UI", "导入 ${browser.id} 异常: ${it.message}") }
+                                .getOrNull()
+                        }
                 }
-            }
-            results = found
-            scanning = false
-            if (found.isEmpty()) {
-                errorMsg = "未在本机浏览器中找到该平台的登录 Cookie。\n" +
-                    "提示：需先在浏览器中登录过对应网盘；Chrome/Edge 较新版本因安全限制可能无法读取，可尝试 Firefox 或 360 浏览器。"
+                results = found
+                scanning = false
+                if (found.isEmpty()) {
+                    errorMsg = "未在本机浏览器中找到该平台的登录 Cookie。\n" +
+                        "提示：需先在浏览器中登录过对应网盘；Chrome/Edge 较新版本因安全限制可能无法读取，可尝试 Firefox 或 360 浏览器。"
+                }
+            } catch (t: Throwable) {
+                com.yunx.app.util.Log.e("YunX-Cookie-UI", "scan() 整体异常", t)
+                scanning = false
+                errorMsg = "导入过程异常：${t.message ?: t.javaClass.simpleName}"
             }
         }
     }
@@ -384,11 +417,46 @@ fun AutoImportCookieButton(
     }
 
     if (show) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { if (!scanning) show = false },
-            title = { Text("自动导入浏览器 Cookie") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // ★ Mac 移植：登录页的 JCEF 画布是重量级 SwingPanel（原生子窗口），mac 上会浮在
+        //   Compose 内容之上，普通 AlertDialog 会被浏览器整个盖住（点击导入后「看起来没反应」，
+        //   实际对话框已弹出但埋在浏览器底下）。改用独立置顶窗口（参照 BrowserHookDialogWindow），
+        //   与主窗口平级、alwaysOnTop，任何平台都能弹到最前。
+        androidx.compose.ui.window.Window(
+            onCloseRequest = { if (!scanning) show = false },
+            title = "自动导入浏览器 Cookie",
+            undecorated = true,
+            resizable = false,
+            alwaysOnTop = true,
+            state = androidx.compose.ui.window.rememberWindowState(
+                size = androidx.compose.ui.unit.DpSize(460.dp, 320.dp),
+                position = androidx.compose.ui.window.WindowPosition(Alignment.Center)
+            )
+        ) {
+            val win = this.window
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                while (true) {
+                    if (win.width > 0 && win.height > 0) {
+                        runCatching {
+                            win.shape = java.awt.geom.RoundRectangle2D.Float(
+                                0f, 0f, win.width.toFloat(), win.height.toFloat(), 24f, 24f
+                            )
+                        }
+                        break
+                    }
+                    kotlinx.coroutines.delay(50)
+                }
+            }
+            com.yunx.app.ui.theme.ComposeEmptyActivityTheme {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "自动导入浏览器 Cookie",
+                        style = MaterialTheme.typography.titleMedium
+                    )
                     if (scanning) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -418,38 +486,54 @@ fun AutoImportCookieButton(
                                     }
                                     Button(
                                         onClick = {
+                                            com.yunx.app.util.Log.i("YunX-Cookie-UI", "点「导入」 browser=${found.browserName} count=${found.count}")
                                             scope.launch {
                                                 scanning = true
-                                                val ok = onImported(found.cookie)
+                                                com.yunx.app.util.Log.i("YunX-Cookie-UI", "开始校验导入 Cookie(调 onSave)…")
+                                                // ★ onSave 里可能有网络/解密层抛出的异常（如 OkHttp 拒绝非法
+                                                //   Cookie 头），不接住会把协程打死、scanning 卡 true、按钮全灰
+                                                val ok = try {
+                                                    onImported(found.cookie)
+                                                } catch (t: Throwable) {
+                                                    com.yunx.app.util.Log.e("YunX-Cookie-UI", "onSave 异常", t)
+                                                    false
+                                                }
+                                                com.yunx.app.util.Log.i("YunX-Cookie-UI", "onSave 返回 ok=$ok")
                                                 scanning = false
                                                 if (ok) {
                                                     show = false
                                                     SnackbarController.show("登录成功")
                                                     onSaved()
                                                 } else {
-                                                    errorMsg = "该 Cookie 校验失败（可能已过期），请重新登录浏览器后重试"
+                                                    errorMsg = "导入的 Cookie 中没有该网盘的登录凭证——" +
+                                                        "请先在系统浏览器里登录 $platform 官网，再回来点「导入」"
                                                 }
                                             }
-                                        }
+                                        },
+                                        enabled = !scanning
                                     ) { Text("导入") }
                                 }
                             }
                         }
-                    } else if (errorMsg != null) {
+                    }
+                    // ★ 校验失败的提示必须独立于「结果列表」显示：
+                    //   扫描有结果但点导入后校验不过（如浏览器里没登录该网盘）时，
+                    //  errorMsg 只在 else-if 尾部显示的旧写法会把它整个吞掉（表现为「点了没反应」）
+                    if (errorMsg != null) {
                         Text(
                             text = errorMsg ?: "",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.error
                         )
                     }
+                    Spacer(modifier = Modifier.weight(1f))
+                    androidx.compose.material3.TextButton(
+                        onClick = { if (!scanning) show = false },
+                        enabled = !scanning,
+                        modifier = Modifier.align(Alignment.End)
+                    ) { Text("关闭") }
                 }
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = { if (!scanning) show = false },
-                    enabled = !scanning
-                ) { Text("关闭") }
             }
-        )
+        }
     }
 }

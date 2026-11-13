@@ -82,8 +82,6 @@ data class DownloadStats(
 
 private const val TAG = "YunX-DL"
 
-private const val HEX_DIGITS = "0123456789ABCDEF"
-
 /**
  * 单个「在飞分片」的调试快照（下载调试页用）。
  * 一路在飞分片就对应一个正在干活的 worker，所以这张表就是「每个线程此刻在干什么」。
@@ -602,6 +600,22 @@ class DownloadManager(
         DiagnosticLog.dbOp("download_task", "complete", rowsOf = { -1 }) {
             dao.complete(id, DownloadTaskEntity.STATUS_COMPLETED, savedPath, avg)
         }
+        // ★ Mac 移植：Windows 的完成提示走 Toast 通知中心；mac 用 AWT 托盘气泡
+        //   （TrayManager 的 TrayIcon 在启动时已安装，displayMessage 在 mac 上
+        //   会转成系统通知）。应用在后台/托盘时用户也能感知下载完成。
+        if (!com.yunx.app.util.WindowsTitleBar.isWindows) {
+            val fileName = savedPath.substringAfterLast('/').ifBlank { "文件" }
+            scope.launch {
+                kotlinx.coroutines.delay(300) // 等 dao.complete 事务落盘，避免通知早于列表刷新
+                // 更新包（.dmg）完成时直接在访达里显示，方便立刻安装
+                if (fileName.endsWith(".dmg", true)) {
+                    com.yunx.app.util.TrayManager.showNotification("更新包已下载", "已在访达中显示，双击挂载安装")
+                    runCatching { com.yunx.app.util.DesktopActions.revealFile(savedPath) }
+                } else {
+                    com.yunx.app.util.TrayManager.showNotification("下载完成", fileName)
+                }
+            }
+        }
     }
 
     /** 每个任务一把互斥锁：暂停后立即恢复时避免新旧协程并发写分片 */
@@ -871,7 +885,7 @@ class DownloadManager(
         // ★ DASH 合轨 / 动图合成只能在应用内做：引擎只会下主 URL，不会拉音轨、不会合成，
         //   所以这两类任务强制走内置下载器。
         val needsLocalPipeline = mergeAudioUrl.isNotBlank() || motionUrl.isNotBlank()
-        if (!needsLocalPipeline && shouldUseEngine(taskPlatform)) {
+        if (!needsLocalPipeline && shouldUseEngine(taskPlatform, url)) {
             startViaEngine(id, url, safeName, headers, taskPlatform, saveDir)
         } else {
             start(id, headers)
@@ -888,11 +902,11 @@ class DownloadManager(
      */
     private fun p2pBlockReason(isP2P: Boolean): String? {
         if (!isP2P) return null
+        // ★ 语义修正（方案 A）：引擎设置只管 HTTP 任务；P2P 任务（磁力 / ed2k / 种子）
+        //   内核装了就直接走引擎，不再要求用户手动「切换引擎」——内置下载器物理上不支持
+        //   这三类协议，手动切换纯属多余的门槛。
         if (!GopeedEngine.isInstalled()) {
-            return "磁力 / ed2k / BT 种子下载需要先在「设置 → 下载 → 下载引擎」里导入 Gopeed 内核"
-        }
-        if (!engineEnabledProvider()) {
-            return "磁力 / ed2k / BT 种子下载需要先在「设置 → 下载 → 下载引擎」里把下载引擎切换为 Gopeed"
+            return "磁力 / ed2k / BT 种子下载需要 Gopeed 引擎：请在「设置 → 引擎管理」安装内核（装好后磁力任务自动走引擎，无需切换）"
         }
         return null
     }
@@ -1202,11 +1216,15 @@ class DownloadManager(
     }
 
     /**
-     * 新任务是否交给外部引擎：平台不是 GitHub（引擎无法按镜像回退）、设置里选了 Gopeed、
-     * 且内核已导入。放在 enqueue 末尾统一判断，所有调用点自动生效。
+     * 新任务是否交给外部引擎。
+     * ★ 语义（方案 A）：引擎设置只管 HTTP 任务；P2P 任务（磁力 / ed2k / 种子）只要
+     *   内核已导入就一律走引擎——内置下载器无法执行这类协议，「必须手动切换」是多余门槛。
+     *   GitHub 任务引擎无法按镜像回退，仍走内置。放在 enqueue 末尾统一判断，所有调用点自动生效。
      */
-    private fun shouldUseEngine(platform: String): Boolean =
-        platform != DownloadPlatform.GITHUB && engineEnabledProvider() && GopeedEngine.isInstalled()
+    private fun shouldUseEngine(platform: String, url: String): Boolean =
+        platform != DownloadPlatform.GITHUB &&
+            (P2PLink.matches(url) || engineEnabledProvider()) &&
+            GopeedEngine.isInstalled()
 
     /** 引擎落盘基准目录：任务级覆盖优先，否则设置里的自定义下载目录，最后系统「下载」目录 */
     private fun engineBaseDir(saveDirOverride: String? = null): File =
@@ -1326,8 +1344,10 @@ class DownloadManager(
             runTaskWithRetry(id, headers)
             return
         }
-        // 引擎不可用：P2P 任务没有退路（内置下载器无法执行），按统一文案落失败；HTTP 任务回退内置
-        if (!GopeedEngine.isInstalled() || !engineEnabledProvider()) {
+        // ★ 语义同步（方案 A）：引擎设置只管 HTTP 任务。引擎不可用时：
+        //    P2P 任务没有退路（内置下载器无法执行），按统一文案落失败；
+        //    HTTP 任务若从未走过引擎则回退内置（跟随设置），否则仍回引擎（历史归属）。
+        if (!GopeedEngine.isInstalled() || (!isP2P && !engineEnabledProvider())) {
             if (isP2P) {
                 val reason = p2pBlockReason(true) ?: "下载引擎不可用"
                 dao.updateStatus(id, DownloadTaskEntity.STATUS_FAILED)
@@ -1661,41 +1681,12 @@ class DownloadManager(
 
     // ---------- 内部实现 ----------
 
-    /**
-     * HTTP 头值只允许可见 ASCII（0x20..0x7E），OkHttp 的 Headers 校验遇到中文等非 ASCII 字符会直接抛
-     * IllegalArgumentException（"Unexpected char 0x4e2d ... in Cookie value"）。浏览器插件把页面 Cookie
-     * 原样带回时可能含未按 RFC 6265 编码的非 ASCII，这里按 UTF-8 百分号编码后再用，信息不丢失且能通过校验。
-     */
-    private fun sanitizeHeaderValue(value: String): String {
-        if (value.all { it.code in 0x20..0x7E }) return value
-        val sb = StringBuilder(value.length + 16)
-        var i = 0
-        while (i < value.length) {
-            val cp = value.codePointAt(i)
-            if (cp in 0x20..0x7E) {
-                sb.append(cp.toChar())
-            } else {
-                String(Character.toChars(cp)).toByteArray(Charsets.UTF_8).forEach { b ->
-                    val v = b.toInt() and 0xFF
-                    sb.append('%').append(HEX_DIGITS[v shr 4]).append(HEX_DIGITS[v and 0xF])
-                }
-            }
-            i += Character.charCount(cp)
-        }
-        return sb.toString()
-    }
-
-    private fun sanitizeHeaders(headers: Map<String, String>): Map<String, String> =
-        if (headers.isEmpty()) headers else headers.mapValues { (_, v) -> sanitizeHeaderValue(v) }
-
     /** 请求头落库：整体按 [key] 加密（下载主链用 `download.requestHeaders`，DASH 音轨用 `download.mergeAudioHeaders`） */
     private fun encodeHeaders(
         headers: Map<String, String>,
         key: String = "download.requestHeaders"
     ): String {
-        val json = JSONObject().apply {
-            sanitizeHeaders(headers).forEach { (name, value) -> put(name, value) }
-        }.toString()
+        val json = JSONObject().apply { headers.forEach { (name, value) -> put(name, value) } }.toString()
         return credentialCipher.encrypt(json, key)
     }
 
@@ -1713,9 +1704,7 @@ class DownloadManager(
                     put("url", source.url)
                     put(
                         "headers",
-                        JSONObject().apply {
-                            sanitizeHeaders(source.headers).forEach { (name, value) -> put(name, value) }
-                        }
+                        JSONObject().apply { source.headers.forEach { (name, value) -> put(name, value) } }
                     )
                 }
             )
@@ -1740,9 +1729,7 @@ class DownloadManager(
                     if (url.isBlank()) continue
                     val headersJson = obj.optJSONObject("headers")
                     val headers = buildMap {
-                        headersJson?.keys()?.forEach { name ->
-                            put(name, sanitizeHeaderValue(headersJson.getString(name)))
-                        }
+                        headersJson?.keys()?.forEach { name -> put(name, headersJson.getString(name)) }
                     }
                     add(DownloadSource(url, headers))
                 }
@@ -1760,7 +1747,7 @@ class DownloadManager(
             val jsonText = credentialCipher.decrypt(stored, "download.requestHeaders")
             val json = JSONObject(jsonText)
             buildMap {
-                json.keys().forEach { name -> put(name, sanitizeHeaderValue(json.getString(name))) }
+                json.keys().forEach { name -> put(name, json.getString(name)) }
             }.also {
                 if (!credentialCipher.isEncrypted(stored)) {
                     dao.updateRequestHeaders(id, encodeHeaders(it))
@@ -1785,9 +1772,7 @@ class DownloadManager(
         if (stored.isBlank()) return emptyMap()
         return runCatching {
             val json = JSONObject(credentialCipher.decrypt(stored, "download.mergeAudioHeaders"))
-            buildMap {
-                json.keys().forEach { name -> put(name, sanitizeHeaderValue(json.getString(name))) }
-            }
+            buildMap { json.keys().forEach { name -> put(name, json.getString(name)) } }
         }.getOrElse {
             Log.w(TAG, "loadPersistedMergeAudioHeaders: 解密失败，本次音轨不带请求头：${it.message}")
             emptyMap()
