@@ -2,6 +2,7 @@ package com.yunx.app.data.prefs
 
 import com.yunx.app.AppContext
 import com.yunx.app.data.download.DownloadPlatform
+import com.yunx.app.data.gopeed.PublicBtTrackers
 import java.util.prefs.Preferences
 
 /**
@@ -435,8 +436,7 @@ class SettingsRepository {
         }
 
     /**
-     * BT tracker 列表（每行一个，见「设置 → 下载引擎 → Gopeed 引擎」）：空 = 用内置默认列表。
-     * 只对 Gopeed 引擎的 BT 任务（磁力 / 种子文件）生效，由引擎的 `protocolConfig.bt.customTrackers` 承载。
+     * BT tracker 列表（每行一个）。空字符串表示从公开订阅和随包列表寻源。
      */
     var btTrackers: String
         get() = prefs.get("bt_trackers", "")
@@ -455,13 +455,24 @@ class SettingsRepository {
             prefs.putBoolean("bt_dht_enabled", value)
         }
 
+    /** 0 由引擎选端口；null 沿用内核的现有配置。 */
+    var btListenPort: Int?
+        get() = prefs.getInt("bt_listen_port", -1).takeIf { it in 0..65535 }
+        set(value) {
+            if (value == null) prefs.remove("bt_listen_port")
+            else {
+                require(value in 0..65535)
+                prefs.putInt("bt_listen_port", value)
+            }
+        }
+
     /**
-     * 实际下发给引擎的 tracker 列表：用户在设置里填的优先，没填则用内置默认列表；
+     * 实际下发给引擎的 tracker 列表：用户填过就用自定义列表，否则用自动更新的默认列表；
      * 过滤掉不是 tracker 协议的脏行并去重（`udp://` / `http(s)://` / `ws(s)://`）。
      */
     fun resolvedBtTrackers(): List<String> {
         val lines = btTrackers.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
-        val source = if (lines.isNotEmpty()) lines else DEFAULT_BT_TRACKERS
+        val source = if (lines.isNotEmpty()) lines else PublicBtTrackers.defaults()
         return source.map { it.trim() }.filter { isTrackerUrl(it) }.distinct()
     }
 
@@ -607,31 +618,6 @@ class SettingsRepository {
         const val ENGINE_BUILTIN = "builtin"
         /** 下载引擎：外部 Gopeed 引擎（exe 子进程 + 本地 HTTP API） */
         const val ENGINE_GOPEED = "gopeed"
-
-        /**
-         * BT 内置默认 tracker 列表（用户没自定义时下发给引擎）。
-         * 取自长期在线的公共 tracker（trackerslist 系维护的常用集合），覆盖 udp/http/ws 三类协议，
-         * 尽量提高公网磁力/种子在无 DHT 情况下的元数据获取成功率。
-         */
-        val DEFAULT_BT_TRACKERS = listOf(
-            "udp://tracker.opentrackr.org:1337/announce",
-            "udp://open.tracker.cl:1337/announce",
-            "udp://open.demonii.com:1337/announce",
-            "udp://tracker.torrent.eu.org:451/announce",
-            "udp://exodus.desync.com:6969/announce",
-            "udp://tracker.openbittorrent.com:6969/announce",
-            "udp://opentracker.i2p.rocks:6969/announce",
-            "udp://explodie.org:6969/announce",
-            "udp://tracker1.bt.moack.co.kr:80/announce",
-            "udp://tracker.dler.org:6969/announce",
-            "udp://tracker.tiny-vps.com:6969/announce",
-            "https://tracker.tamersunion.org:443/announce",
-            "https://tracker.gbitt.info:443/announce",
-            "https://opentracker.i2p.rocks:443/announce",
-            "https://tracker.nanoha.org:443/announce",
-            "wss://tracker.openwebtorrent.com:443/announce",
-            "wss://tracker.btorrent.xyz:443/announce"
-        )
 
         /** 预览引擎：自动（有 ffplay 就用，否则回退内置 JavaFX）—— 默认 */
         const val PREVIEW_AUTO = "auto"

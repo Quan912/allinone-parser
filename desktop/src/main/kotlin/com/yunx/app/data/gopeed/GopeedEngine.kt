@@ -224,6 +224,7 @@ object GopeedEngine {
      * @param downloadDir 引擎默认下载目录（实际落盘位置由每个任务的 `opts.path` 决定）
      * @return HTTP API 端口
      */
+    @Synchronized
     fun start(downloadDir: File): Int {
         if (_state.value == State.RUNNING) return port
         val exe = exeFile()
@@ -281,6 +282,7 @@ object GopeedEngine {
     }
 
     /** 停止引擎（幂等）：先正常结束，超时强杀；非 Windows 平台行为一致 */
+    @Synchronized
     fun stop() {
         val p = process
         process = null
@@ -380,7 +382,7 @@ object GopeedEngine {
      * @param headers 请求头（网盘直链需要 UA/Referer/Cookie）
      * @param connections 分片并发连接数（<=0 时不写，用引擎默认）；BT 不吃这个参数
      * @param label 业务标签（这里放本地任务 id，便于引擎侧排查）
-     * @param trackers BT 任务的 tracker 列表（写进 `req.extra.trackers`，与全局 customTrackers 双保险）
+     * @param trackers BT 任务的 tracker 列表（写进 `req.extra.trackers`）
      * @return 引擎任务 ID
      */
     fun createTask(
@@ -616,11 +618,12 @@ object GopeedEngine {
         bt.put("seedKeep", false)
         bt.put("seedRatio", 0)
         bt.put("seedTime", 1)
-        // tracker 列表：内置优质默认列表（用户可在「下载引擎」页自定义）。
-        // 公网磁力/种子在 DHT 受限（运营商封 UDP、无公网 IP）时全靠它找到 peer —— 缺了它就会一直「解析中」。
+        // Gopeed 1.9.x 从 protocolConfig.bt.trackers 读取全局来源，恢复旧任务时也会使用。
         val trackers = settings.resolvedBtTrackers()
-        bt.put("customTrackers", JSONArray().apply { trackers.forEach { put(it) } })
-        // DHT：默认开（disableDht=false）。关掉后只靠 tracker/PEX 找 peer。
+        bt.put("trackers", JSONArray(trackers))
+        bt.remove("customTrackers")
+        settings.btListenPort?.let { bt.put("listenPort", it) }
+        // 保留支持该选项的内核配置；官方 1.9.x 按自身默认值启用 DHT。
         bt.put("disableDht", !settings.btDhtEnabled)
         protocols.put("bt", bt)
         // HTTP 全局连接数：对齐设置里的「下载线程数（通用）」。引擎自带的默认只有 16，
@@ -641,7 +644,8 @@ object GopeedEngine {
         if (wakeQueued) wakeQueuedTasks(value)
         Log.i(
             TAG,
-            "已下发引擎运行配置：maxRunning=$value http连接数=$httpConnections 代理=$proxy BT不做种=$bt"
+            "已下发引擎运行配置：maxRunning=$value http连接数=$httpConnections 代理=$proxy " +
+                "BT端口=${bt.optInt("listenPort")} Tracker数=${trackers.size}"
         )
         return value
     }
@@ -691,7 +695,7 @@ object GopeedEngine {
      */
     fun settingsSignature(): String = runCatching {
         "${defaultHttpConnections()}|${settings.proxyMode}|${settings.proxyHost}|${settings.proxyPort}" +
-            "|${settings.btDhtEnabled}|${settings.btTrackers}"
+            "|${settings.btDhtEnabled}|${settings.btListenPort}|${settings.resolvedBtTrackers().joinToString("\n")}"
     }.getOrDefault("")
 
     /**

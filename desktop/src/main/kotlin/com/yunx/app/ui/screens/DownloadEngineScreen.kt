@@ -42,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -66,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import com.yunx.app.data.download.DownloadSaver
 import com.yunx.app.data.gopeed.GopeedEngine
 import com.yunx.app.data.gopeed.GopeedKernelProvisioner
+import com.yunx.app.data.gopeed.PublicBtTrackers
 import com.yunx.app.data.network.GitHubMirror
 import com.yunx.app.data.prefs.SettingsRepository
 import com.yunx.app.data.preview.FfplayManager
@@ -121,6 +123,10 @@ fun DownloadEngineScreen(
     // BT（磁力 / 种子）连接配置：DHT 开关 + tracker 列表（留空 = 用内置默认列表）
     var btDht by remember { mutableStateOf(settingsRepo.btDhtEnabled) }
     var btTrackers by remember { mutableStateOf(settingsRepo.btTrackers) }
+    val trackerSnapshot by PublicBtTrackers.updates.collectAsState()
+    var refreshingTrackers by remember { mutableStateOf(false) }
+    var listenPort by remember { mutableStateOf(settingsRepo.btListenPort ?: 0) }
+    var listenPortInput by remember { mutableStateOf(listenPort.toString()) }
     // Tracker 服务器二级页（逐条增删/管理，替代原来的多行文本框弹窗）
     var showTrackerPage by remember { mutableStateOf(false) }
 
@@ -493,8 +499,8 @@ fun DownloadEngineScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "磁力 / ed2k / BT 种子靠 tracker 与 DHT 找到 peer：tracker 越全越容易连上，" +
-                        "DHT 打开后即使 tracker 全部失效也能靠 DHT 找种。修改后对**新任务**生效。",
+                    text = "公开种子会同时从 Tracker 和 DHT 寻找节点。自动更新的 Tracker 用于新任务，" +
+                        "旧任务可在重启引擎后重新寻源。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -503,7 +509,7 @@ fun DownloadEngineScreen(
                     Column(Modifier.weight(1f)) {
                         Text("DHT 网络", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            text = "无需 tracker 也能找种，建议开启",
+                            text = "官方 Gopeed 1.9.x 使用内核的默认 DHT 设置。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -513,7 +519,7 @@ fun DownloadEngineScreen(
                         onCheckedChange = {
                             btDht = it
                             settingsRepo.btDhtEnabled = it
-                            SnackbarController.show(if (it) "已开启 DHT" else "已关闭 DHT（仅靠 tracker / PEX）")
+                            SnackbarController.show("已保存 DHT 偏好，由内核决定是否应用")
                         }
                     )
                 }
@@ -521,7 +527,11 @@ fun DownloadEngineScreen(
                 KeyValueRow(
                     "Tracker",
                     "${settingsRepo.resolvedBtTrackers().size} 条" +
-                        if (btTrackers.isBlank()) "（内置默认列表）" else "（自定义）"
+                        when {
+                            btTrackers.isNotBlank() -> "（自定义）"
+                            trackerSnapshot.updatedAt > 0 -> "（自动更新）"
+                            else -> "（随包列表）"
+                        }
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -533,16 +543,50 @@ fun DownloadEngineScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("管理 Tracker 服务器")
                     }
-                    OutlinedButton(
-                        onClick = {
-                            settingsRepo.btTrackers = ""
-                            btTrackers = ""
-                            SnackbarController.show("已恢复内置默认 tracker 列表")
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("恢复默认")
+                    if (btTrackers.isBlank()) {
+                        OutlinedButton(
+                            enabled = !refreshingTrackers,
+                            onClick = {
+                                refreshingTrackers = true
+                                scope.launch {
+                                    try {
+                                        val updated = PublicBtTrackers.refresh(force = true)
+                                        SnackbarController.show(if (updated) "已更新公开 Tracker" else "订阅暂不可达，继续使用本地列表")
+                                    } finally {
+                                        refreshingTrackers = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (refreshingTrackers) "正在更新…" else "更新公开列表") }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                settingsRepo.btTrackers = ""
+                                btTrackers = ""
+                                SnackbarController.show("已恢复公开 Tracker 自动更新")
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("恢复自动更新") }
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val parsedPort = listenPortInput.toIntOrNull()?.takeIf { it in 0..65535 }
+                    OutlinedTextField(
+                        value = listenPortInput,
+                        onValueChange = { if (it.length <= 5 && it.all(Char::isDigit)) listenPortInput = it },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("BT 监听端口") },
+                        supportingText = { Text("0 为自动分配。重启 Gopeed 后生效。") },
+                        singleLine = true
+                    )
+                    TextButton(enabled = parsedPort != null && parsedPort != listenPort, onClick = {
+                        val port = parsedPort ?: return@TextButton
+                        settingsRepo.btListenPort = port
+                        listenPort = port
+                        SnackbarController.show("BT 端口已保存，重启 Gopeed 后生效")
+                    }) { Text("保存") }
                 }
                 }
             }

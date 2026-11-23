@@ -2,6 +2,8 @@ package com.yunx.app.data.download
 
 import com.yunx.app.AppContext
 import com.yunx.app.data.gopeed.GopeedEngine
+import com.yunx.app.data.gopeed.PublicBtTrackers
+import com.yunx.app.data.prefs.SettingsRepository
 import com.yunx.app.util.DesktopActions
 import com.yunx.app.util.DiagnosticLog
 import com.yunx.app.util.Log
@@ -1281,12 +1283,14 @@ class DownloadManager(
         //       （曾导致「ed2k 之前能下、现在失败」的回归）。
         val isBt = platform == DownloadPlatform.MAGNET
         val isP2P = isBt || platform == DownloadPlatform.ED2K
+        val engineSettings = SettingsRepository()
         val engineId = try {
             withContext(Dispatchers.IO) {
                 val selection = TorrentSelection.decode(torrentSelectionJson)
                 if (selection != null) {
                     check(selection.fileDigest == torrentFileDigest(url)) { "种子文件已更改，请重新添加并勾选文件" }
                 }
+                if (isBt && engineSettings.btTrackers.isBlank()) PublicBtTrackers.refresh()
                 GopeedEngine.start(base)
                 // 在建首个任务前把「最大同时下载数」/不做种推给引擎，让引擎从一开始就按上限排队
                 syncEngineRuntimeConfig()
@@ -1303,12 +1307,7 @@ class DownloadManager(
                     // 分片并发沿用按平台的线程数设置（映射到引擎的 extra.connections）；BT/ed2k 不吃
                     connections = if (isP2P) 0 else threadProvider(platform),
                     label = id.toString(),
-                    // 仅 BT 下发 tracker 列表（与全局 customTrackers 双保险）；ed2k 不下发
-                    trackers = if (isBt) {
-                        com.yunx.app.data.prefs.SettingsRepository().resolvedBtTrackers()
-                    } else {
-                        emptyList()
-                    },
+                    trackers = if (isBt) engineSettings.resolvedBtTrackers() else emptyList(),
                     selectFiles = selection?.indices
                 )
             }
@@ -1379,6 +1378,9 @@ class DownloadManager(
         // 已有引擎任务：引擎里仍在（且不是错误态）就转发「继续」，否则按 P2P 重建
         val engineId = task.engineTaskId
         if (engineId.isNotBlank()) {
+            if (task.platform == DownloadPlatform.MAGNET && SettingsRepository().btTrackers.isBlank()) {
+                PublicBtTrackers.refresh()
+            }
             // ★ 引擎是「按需启动」的：点「继续」时它通常没在跑，此时查任务状态会因连不上而抛异常，
             //   被下面误判成「任务不存在」→ 白白重建一个（丢进度，引擎里还留下重复任务）。
             //   所以先按需把引擎拉起来，再问任务状态。
@@ -1398,6 +1400,7 @@ class DownloadManager(
                 withContext(Dispatchers.IO) { GopeedEngine.taskStatus(engineId) }
             }.getOrNull()
             if (existing != null && existing.status != GopeedEngine.TaskStatus.ERROR) {
+                syncEngineRuntimeConfig()
                 val ok = runCatching {
                     withContext(Dispatchers.IO) { GopeedEngine.continueTask(engineId) }
                 }.isSuccess
@@ -1556,26 +1559,22 @@ class DownloadManager(
                         } else {
                             -1L
                         }
-                        // 显示**实际**并发连接数（配置里传了 32 不代表引擎真开了 32 条连接）；
-                        // 取不到（老版本内核无 /stats）时回退到设置里的线程数
-                        val realConnections = runCatching {
-                            withContext(Dispatchers.IO) { GopeedEngine.taskConnections(engineId) }
-                        }.getOrNull()
-                        // P2P（磁力 / 种子 / ed2k）任务补一份 peer 概览，UI 用它显示「种子 N · 连接 M」
-                        val peerInfo = if (task.platform == DownloadPlatform.MAGNET ||
-                            task.platform == DownloadPlatform.ED2K
-                        ) {
-                            runCatching {
-                                withContext(Dispatchers.IO) { GopeedEngine.taskPeerInfo(engineId) }
-                            }.getOrNull()
+                        val isP2P = task.platform == DownloadPlatform.MAGNET || task.platform == DownloadPlatform.ED2K
+                        val peerInfo = if (isP2P) {
+                            withContext(Dispatchers.IO) { GopeedEngine.taskPeerInfo(engineId) }
                         } else {
                             null
+                        }
+                        val connections = if (isP2P) {
+                            peerInfo?.peers?.coerceAtLeast(0) ?: 0
+                        } else {
+                            withContext(Dispatchers.IO) { GopeedEngine.taskConnections(engineId) } ?: threadsFor(task)
                         }
                         _stats.update {
                             it + (task.id to DownloadStats(
                                 speed = view.speed,
                                 remainMillis = remain,
-                                chunkCount = realConnections ?: threadsFor(task),
+                                chunkCount = connections,
                                 seeds = peerInfo?.seeds ?: -1,
                                 peers = peerInfo?.peers ?: -1,
                                 totalPeers = peerInfo?.total ?: -1

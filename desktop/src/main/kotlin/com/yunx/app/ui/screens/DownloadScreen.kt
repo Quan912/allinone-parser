@@ -1077,8 +1077,9 @@ private fun DownloadTaskCard(
             ) {
                 Column {
                     if (isDownloading && stats != null && stats.speed > 0) {
+                        val threads = if (P2PLink.matches(task.url)) "" else " · ${stats.chunkCount} 线程"
                         Text(
-                            text = "${formatSpeed(stats.speed)} · 剩余 ${formatRemain(stats.remainMillis)} · ${stats.chunkCount} 线程",
+                            text = "${formatSpeed(stats.speed)} · 剩余 ${formatRemain(stats.remainMillis)}$threads",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )

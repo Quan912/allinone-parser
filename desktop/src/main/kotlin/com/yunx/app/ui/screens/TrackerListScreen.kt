@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yunx.app.data.prefs.SettingsRepository
+import com.yunx.app.data.gopeed.PublicBtTrackers
 import com.yunx.app.ui.BackHandler
 import com.yunx.app.ui.GlobalSnackbarHost
 import com.yunx.app.ui.SnackbarController
@@ -78,7 +79,7 @@ fun TrackerListScreen(
     fun persist() {
         val current = trackers.toList()
         settingsRepo.btTrackers =
-            if (current == SettingsRepository.DEFAULT_BT_TRACKERS) "" else current.joinToString("\n")
+            if (current == PublicBtTrackers.defaults()) "" else current.joinToString("\n")
     }
 
     /** tracker 协议前缀校验：只做前缀判断，具体连通性交给引擎 */
@@ -138,7 +139,7 @@ fun TrackerListScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "磁力 / ed2k / BT 种子靠 tracker 与 DHT 找到 peer：tracker 越全越容易连上。",
+                        text = "编辑后会使用自定义列表。恢复自动更新可重新跟随公开列表。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -238,15 +239,15 @@ fun TrackerListScreen(
                 OutlinedButton(
                     onClick = {
                         trackers.clear()
-                        trackers.addAll(SettingsRepository.DEFAULT_BT_TRACKERS)
-                        persist()
-                        SnackbarController.show("已恢复内置默认 tracker 列表")
+                        trackers.addAll(PublicBtTrackers.defaults())
+                        settingsRepo.btTrackers = ""
+                        SnackbarController.show("已恢复公开 Tracker 自动更新")
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("恢复内置默认列表")
+                    Text("恢复自动更新")
                 }
                 Spacer(Modifier.height(4.dp))
                 TextButton(
