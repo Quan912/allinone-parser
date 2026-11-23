@@ -41,4 +41,17 @@ class PublicBtTrackersTest {
         assertEquals(48, urls.size)
         assertEquals("udp://tracker48.example.org:6969/announce", urls.last())
     }
+
+    @Test
+    fun replacingAFullSubscriptionKeepsOriginalTrackers() {
+        val fallback = PublicBtTrackers.candidates(emptyList())
+        val fresh = (1..48).map { "udp://tracker$it.example.org:6969/announce" }
+        val refreshed = PublicBtTrackers.candidates(fresh)
+
+        assertEquals(43, fallback.size)
+        assertEquals(48, refreshed.size)
+        assertEquals(fallback.take(17), refreshed.take(17))
+        assertTrue("https://tracker.gbitt.info:443/announce" in refreshed)
+        assertTrue(fresh.first() in refreshed)
+    }
 }

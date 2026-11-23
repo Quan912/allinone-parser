@@ -1173,7 +1173,9 @@ private fun taskStatusLine(task: DownloadTaskEntity, stats: DownloadStats?): Str
     ) {
         return "正在解析（等待元数据，可能需要一两分钟）$peerSuffix"
     }
-    val status = DownloadTaskEntity.statusText(task.status)
+    val findingSources = task.status == DownloadTaskEntity.STATUS_DOWNLOADING &&
+        task.platform == DownloadPlatform.MAGNET && stats?.peers == 0 && stats.speed == 0L
+    val status = if (findingSources) "正在寻找下载源" else DownloadTaskEntity.statusText(task.status)
     val base = if (task.totalSize > 0) {
         // 显示值钳制到 total（防恢复竞态残留导致显示超总大小）
         val shown = minOf(task.downloadedSize, task.totalSize)

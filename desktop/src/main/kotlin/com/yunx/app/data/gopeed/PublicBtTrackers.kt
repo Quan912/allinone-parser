@@ -40,12 +40,18 @@ internal object PublicBtTrackers {
     private val snapshot = MutableStateFlow(load())
     val updates = snapshot.asStateFlow()
 
-    val bundled by lazy {
-        PublicBtTrackers::class.java.getResourceAsStream("/public-bt-trackers.txt")
-            ?.bufferedReader()?.use { parse(it.readText()) }.orEmpty()
-    }
+    private val original by lazy { loadBundled("/public-bt-trackers-base.txt") }
+    val bundled by lazy { loadBundled("/public-bt-trackers.txt") }
 
-    fun defaults(): List<String> = (snapshot.value.addresses + bundled).distinct().take(ADDRESS_LIMIT)
+    fun defaults(): List<String> = candidates(snapshot.value.addresses)
+
+    // 订阅更新补充原有来源。即使刷新结果已达到条数上限，也保留原有列表。
+    internal fun candidates(refreshed: List<String>): List<String> =
+        (original + refreshed + bundled).distinct().take(ADDRESS_LIMIT)
+
+    private fun loadBundled(resource: String): List<String> =
+        PublicBtTrackers::class.java.getResourceAsStream(resource)
+            ?.bufferedReader()?.use { parse(it.readText()) }.orEmpty()
 
     /** 首次建公开 BT 任务时短时尝试；断网时继续使用最近的缓存和随包列表。 */
     suspend fun refresh(force: Boolean = false): Boolean = lock.withLock {
