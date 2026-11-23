@@ -390,7 +390,8 @@ object GopeedEngine {
         headers: Map<String, String> = emptyMap(),
         connections: Int = 0,
         label: String = "",
-        trackers: List<String> = emptyList()
+        trackers: List<String> = emptyList(),
+        selectFiles: List<Int>? = null
     ): String {
         val req = JSONObject().apply {
             put("url", url)
@@ -412,6 +413,11 @@ object GopeedEngine {
         val opts = JSONObject().apply {
             put("path", saveDir)
             if (fileName.isNotBlank()) put("name", fileName)
+            // Gopeed 1.9.3 需要用 req + opts 创建任务；用预览返回的 rid 会忽略这里的勾选。
+            if (selectFiles != null) {
+                require(selectFiles.isNotEmpty())
+                put("selectFiles", JSONArray(selectFiles))
+            }
             if (connections > 0) {
                 put("extra", JSONObject().apply { put("connections", connections) })
             }

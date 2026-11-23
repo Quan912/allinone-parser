@@ -9,6 +9,7 @@ import com.yunx.app.data.db.DownloadTaskEntity
 import com.yunx.app.data.download.DownloadDebugLog
 import com.yunx.app.data.download.DownloadManager
 import com.yunx.app.data.download.DownloadStats
+import com.yunx.app.data.download.TorrentSelection
 import com.yunx.app.data.prefs.SettingsRepository
 import com.yunx.app.ui.SnackbarController
 import com.yunx.app.util.DesktopActions
@@ -49,12 +50,17 @@ class DownloadViewModel(private val manager: DownloadManager) : ViewModel() {
         headers: Map<String, String> = emptyMap(),
         platform: String = "",
         /** 本次任务的保存目录（空串 = 跟随全局设置） */
-        saveDir: String = ""
+        saveDir: String = "",
+        torrentSelection: TorrentSelection? = null
     ) {
         viewModelScope.launch {
-            manager.enqueue(url, fileName, headers, platform = platform, saveDir = saveDir)
+            manager.enqueue(
+                url, fileName, headers, platform = platform, saveDir = saveDir, torrentSelection = torrentSelection
+            )
         }
     }
+
+    internal suspend fun previewTorrent(path: String) = manager.previewTorrent(path)
 
     fun pause(id: Long) = manager.pause(id)
 

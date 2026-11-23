@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.selection.toggleable
@@ -68,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +101,8 @@ import com.yunx.app.data.download.DownloadPlatform
 import com.yunx.app.data.download.DownloadSaver
 import com.yunx.app.data.download.DownloadStats
 import com.yunx.app.data.download.P2PLink
+import com.yunx.app.data.download.TorrentPreview
+import com.yunx.app.data.download.TorrentSelection
 import com.yunx.app.ui.SnackbarController
 import com.yunx.app.data.prefs.SettingsRepository
 import com.yunx.app.ui.components.FadeAlertDialog
@@ -107,6 +111,7 @@ import com.yunx.app.ui.theme.ThemeController
 import com.yunx.app.ui.viewmodel.DownloadViewModel
 import com.yunx.app.util.DesktopActions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -295,9 +300,10 @@ fun DownloadScreen(
     if (showAddDialog) {
         AddDownloadDialog(
             onDismiss = { showAddDialog = false },
-            onConfirm = { url, name, saveDir ->
+            previewTorrent = viewModel::previewTorrent,
+            onConfirm = { url, name, saveDir, selection ->
                 showAddDialog = false
-                viewModel.enqueue(url, name, saveDir = saveDir)
+                viewModel.enqueue(url, name, saveDir = saveDir, torrentSelection = selection)
             }
         )
     }
@@ -1235,7 +1241,8 @@ private fun formatRemain(millis: Long): String {
 @Composable
 private fun AddDownloadDialog(
     onDismiss: () -> Unit,
-    onConfirm: (url: String, name: String, saveDir: String) -> Unit
+    previewTorrent: suspend (String) -> TorrentPreview,
+    onConfirm: (url: String, name: String, saveDir: String, selection: TorrentSelection?) -> Unit
 ) {
     var url by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
@@ -1249,9 +1256,23 @@ private fun AddDownloadDialog(
             com.yunx.app.data.prefs.SettingsRepository().downloadDirUri
         ).absolutePath
     }
-    // 磁力 / ed2k / 本地 .torrent 种子文件：这三种 P2P 资源都不能靠 URL 猜出落盘名，
-    // 而且只有 Gopeed 引擎能下（DownloadManager 会自己兜底文件名并给出拦截原因）。
     val isP2P = P2PLink.matches(url)
+    val torrentPath = url.trim().takeIf(P2PLink::isTorrentFile)
+    var previewAttempt by remember(torrentPath) { mutableStateOf(0) }
+    var preview by remember(torrentPath, previewAttempt) { mutableStateOf<TorrentPreview?>(null) }
+    var torrentError by remember(torrentPath, previewAttempt) { mutableStateOf<String?>(null) }
+    var selected by remember(torrentPath, previewAttempt) { mutableStateOf(emptySet<Int>()) }
+    LaunchedEffect(torrentPath, previewAttempt) {
+        if (torrentPath != null) {
+            try {
+                preview = previewTorrent(torrentPath)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                torrentError = e.message ?: "无法读取种子文件"
+            }
+        }
+    }
     // 把 url 填好时顺手补一个显示名占位（磁力取 dn=、ed2k 取文件名、种子取文件名）。
     // 只要用户还没手动改过「名称」就随输入实时重算：手动敲链接时中途会出现半截地址，
     // 若只补一次就会把半截串锁成文件名（粘贴整条链接则一次到位）。
@@ -1312,38 +1333,103 @@ private fun AddDownloadDialog(
                         }
                     }
                 )
-                if (isP2P) {
-                    // 磁力 / ed2k / 种子文件只有 Gopeed 内核能下（内置分片下载器是纯 HTTP 实现），提前说清楚省得白等
-                    Text(
-                        text = "磁力 / ed2k / BT 种子需要 Gopeed 引擎：内核未导入或未切换时会直接提示，不会被当成普通链接去下载",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                if (torrentPath != null) {
+                    val resource = preview
+                    val error = torrentError
+                    when {
+                        resource != null -> TorrentFilePicker(resource, selected) { selected = it }
+                        error != null -> {
+                            Text(error, color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = { previewAttempt++ }) { Text("重新读取") }
+                        }
+                        else -> {
+                            Text("正在读取种子文件…", style = MaterialTheme.typography.bodySmall)
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = {
+                            name = it
+                            nameEdited = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text(if (isP2P) "显示名称（可留空）" else "保存文件名") },
+                        singleLine = true
                     )
                 }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = {
-                        name = it
-                        nameEdited = true
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(if (isP2P) "显示名称（可留空，完成后会用真实资源名覆盖）" else "保存文件名") },
-                    singleLine = true
-                )
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(url.trim(), name.trim(), saveDir) },
-                // P2P（磁力 / ed2k / 种子文件）允许留空文件名：真正的名字要等引擎拿到元数据
-                // （DownloadManager 会自己兜底）
-                enabled = url.isNotBlank() && (name.isNotBlank() || isP2P)
+                onClick = {
+                    if (torrentPath == null) {
+                        onConfirm(url.trim(), name.trim(), saveDir, null)
+                    } else {
+                        val resource = preview ?: return@Button
+                        if (selected.isEmpty()) return@Button
+                        onConfirm(torrentPath, resource.name, saveDir, TorrentSelection(resource.fileDigest, selected.sorted()))
+                    }
+                },
+                enabled = if (torrentPath != null) preview != null && selected.isNotEmpty()
+                    else url.isNotBlank() && (name.isNotBlank() || isP2P)
             ) { Text("开始下载") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
+}
+
+@Composable
+private fun TorrentFilePicker(
+    preview: TorrentPreview,
+    selected: Set<Int>,
+    onSelectionChange: (Set<Int>) -> Unit
+) {
+    val listState = rememberLazyListState()
+    val allIndices = remember(preview) { preview.files.map { it.index }.toSet() }
+    val selectedSize = remember(preview, selected) {
+        preview.files.sumOf { if (it.index in selected) it.size else 0L }
+    }
+    Text(preview.name.ifBlank { "种子文件" }, style = MaterialTheme.typography.titleSmall, maxLines = 2,
+        overflow = TextOverflow.Ellipsis)
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+        Box(modifier = Modifier.fillMaxWidth().height(220.dp)) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(end = 14.dp)
+            ) {
+                items(preview.files, key = { it.index }) { file ->
+                    val checked = file.index in selected
+                    Row(
+                        modifier = Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Checkbox) {
+                            onSelectionChange(if (it) selected + file.index else selected - file.index)
+                        }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = checked, onCheckedChange = null)
+                        Text(file.path, modifier = Modifier.weight(1f), maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        Text(formatSize(file.size), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            VerticalScrollbar(rememberScrollbarAdapter(listState), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        val allSelected = selected.size == allIndices.size
+        TextButton(onClick = { onSelectionChange(if (allSelected) emptySet() else allIndices) }) {
+            Text(if (allSelected) "清空选择" else "全选")
+        }
+        Spacer(Modifier.weight(1f))
+        Text("已选 ${selected.size}/${preview.files.size} 个 · ${formatSize(selectedSize)}",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 /**

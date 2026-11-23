@@ -186,6 +186,8 @@ data class DownloadTaskEntity(
     val motionUrl: String = "",
     /** 本任务的下载线程数覆盖（浏览器插件按用户弹窗选择传入）；0 = 跟随平台的线程数设置 */
     val threads: Int = 0,
+    /** 本地 BT 种子的已选文件索引与源文件摘要；旧任务为空。 */
+    val torrentSelectionJson: String = "",
     val createTime: Long = System.currentTimeMillis()
 ) {
     companion object {

@@ -792,12 +792,15 @@ class DownloadManager(
         motionUrl: String = "",
         /** 本任务的下载线程数覆盖（浏览器插件按用户弹窗选择传入）；0 = 跟随平台的线程数设置 */
         threads: Int = 0,
+        torrentSelection: TorrentSelection? = null,
         /** 下载成功完成后的清理回调（如删除网盘临时转存文件）；失败/取消不触发。
          * 注意：必须是最后一个参数（调用点有大量尾随 lambda 用法，放它之后会编译失败）。 */
         onComplete: suspend () -> Unit = {}
     ): Long {
         // P2P 资源（磁力 / ed2k / 本地 .torrent 种子文件）只能交给 Gopeed 引擎（见 p2pBlockReason）；
         // 平台标识同时落库，便于事后区分（ed2k 单列，磁力与种子文件同记 MAGNET）
+        require(torrentSelection == null || P2PLink.isTorrentFile(url))
+        val torrentSelectionJson = torrentSelection?.encode().orEmpty()
         val isP2P = P2PLink.matches(url)
         val taskPlatform = if (isP2P) P2PLink.platformFor(url) else platform
         // 文件名兜底：空白时从 URL 推导，避免保存时变成时间戳。
@@ -832,7 +835,8 @@ class DownloadManager(
                             encodeHeaders(mergeAudioHeaders, "download.mergeAudioHeaders")
                         },
                         motionUrl = motionUrl.trim(),
-                        threads = threads.coerceAtLeast(0)
+                        threads = threads.coerceAtLeast(0),
+                        torrentSelectionJson = torrentSelectionJson
                     )
                 )
             }
@@ -888,7 +892,7 @@ class DownloadManager(
         //   所以这两类任务强制走内置下载器。
         val needsLocalPipeline = mergeAudioUrl.isNotBlank() || motionUrl.isNotBlank()
         if (!needsLocalPipeline && shouldUseEngine(taskPlatform, url)) {
-            startViaEngine(id, url, safeName, headers, taskPlatform, saveDir)
+            startViaEngine(id, url, safeName, headers, taskPlatform, saveDir, torrentSelectionJson)
         } else {
             start(id, headers)
         }
@@ -911,6 +915,11 @@ class DownloadManager(
             return "磁力 / ed2k / BT 种子下载需要 Gopeed 引擎：请在「设置 → 引擎管理」安装内核（装好后磁力任务自动走引擎，无需切换）"
         }
         return null
+    }
+
+    internal suspend fun previewTorrent(path: String): TorrentPreview = withContext(Dispatchers.IO) {
+        require(P2PLink.isTorrentFile(path)) { "请选择 .torrent 文件" }
+        readTorrentPreview(path)
     }
 
     /**
@@ -941,7 +950,8 @@ class DownloadManager(
             // DASH 合轨 / 动态照片任务的「重新下载」也必须带上另外几路资源，否则只会下到半截内容
             mergeAudioUrl = task.mergeAudioUrl,
             mergeAudioHeaders = loadPersistedMergeAudioHeaders(task.mergeAudioHeadersJson),
-            motionUrl = task.motionUrl
+            motionUrl = task.motionUrl,
+            torrentSelection = TorrentSelection.decode(task.torrentSelectionJson)
         )
         return true
     }
@@ -1249,7 +1259,8 @@ class DownloadManager(
         headers: Map<String, String>,
         platform: String,
         /** 任务级保存目录覆盖；空串 = 全局下载目录 */
-        saveDirOverride: String = ""
+        saveDirOverride: String = "",
+        torrentSelectionJson: String = ""
     ) {
         val base = engineBaseDir(saveDirOverride)
         // 与内置下载器同一套路径净化规则：防目录穿越、非法字符替换、名字截断
@@ -1272,6 +1283,10 @@ class DownloadManager(
         val isP2P = isBt || platform == DownloadPlatform.ED2K
         val engineId = try {
             withContext(Dispatchers.IO) {
+                val selection = TorrentSelection.decode(torrentSelectionJson)
+                if (selection != null) {
+                    check(selection.fileDigest == torrentFileDigest(url)) { "种子文件已更改，请重新添加并勾选文件" }
+                }
                 GopeedEngine.start(base)
                 // 在建首个任务前把「最大同时下载数」/不做种推给引擎，让引擎从一开始就按上限排队
                 syncEngineRuntimeConfig()
@@ -1293,7 +1308,8 @@ class DownloadManager(
                         com.yunx.app.data.prefs.SettingsRepository().resolvedBtTrackers()
                     } else {
                         emptyList()
-                    }
+                    },
+                    selectFiles = selection?.indices
                 )
             }
         } catch (e: Exception) {
@@ -1409,7 +1425,8 @@ class DownloadManager(
             fileName = task.fileName,
             headers = headers,
             platform = if (isP2P) P2PLink.platformFor(task.url) else task.platform,
-            saveDirOverride = task.saveDir
+            saveDirOverride = task.saveDir,
+            torrentSelectionJson = task.torrentSelectionJson
         )
     }
 
