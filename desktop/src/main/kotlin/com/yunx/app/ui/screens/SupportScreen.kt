@@ -163,8 +163,7 @@ fun SupportScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = "全能解析基于开源项目移植而来：Windows 桌面版 tidain/YunX-Desktop、" +
-                            "安卓版 CYQawa/YunX，P2P 下载内核来自 GopeedLab/gopeed。
-" +
+                            "安卓版 CYQawa/YunX，P2P 下载内核来自 GopeedLab/gopeed。" +
                             "本项目以 GNU AGPL-3.0 协议开源，完整源码与第三方声明见仓库。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
