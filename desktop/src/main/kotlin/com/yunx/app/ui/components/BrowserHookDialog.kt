@@ -61,6 +61,8 @@ import com.yunx.app.data.prefs.SettingsRepository
 import com.yunx.app.ui.theme.ComposeEmptyActivityTheme
 import com.yunx.app.util.DesktopActions
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlin.math.roundToInt
 
 /** 超过该线程数时，点「下载」需要二次确认（避免把服务器/本机打爆） */
@@ -145,6 +147,7 @@ fun BrowserHookDialogWindow() {
 @Composable
 private fun BrowserHookDialogContent(req: BrowserBridge.HookRequest) {
     val settings = remember { SettingsRepository() }
+    val scope = rememberCoroutineScope()
     // 记住上次在弹窗里选过的目录；为空 = 跟随「设置 → 储存目录」的全局下载目录
     var saveDir by remember { mutableStateOf(settings.browserHookLastSaveDir) }
     var threadsText by remember { mutableStateOf("") }
@@ -259,7 +262,7 @@ private fun BrowserHookDialogContent(req: BrowserBridge.HookRequest) {
                                 )
                             }
                             TextButton(onClick = {
-                                DesktopActions.pickDirectory()?.let { saveDir = it }
+                                scope.launch { DesktopActions.pickDirectory()?.let { saveDir = it } }
                             }) { Text("选择目录") }
                         }
                     }

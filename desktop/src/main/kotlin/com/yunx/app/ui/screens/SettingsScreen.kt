@@ -495,39 +495,36 @@ fun SettingsScreen(
             title = "导入认证信息",
             description = "选择加密或明文的认证备份文件，恢复网盘与视频平台登录",
             onClick = {
-                val path = DesktopActions.pickFile(
-                    filters = listOf(
-                        "认证备份文件 (*.yunx;*.json)" to "*.yunx;*.json",
-                        "所有文件 (*.*)" to "*.*"
-                    )
-                )
-                if (path != null) {
-                    scope.launch {
-                        isImporting = true
-                        try {
-                            // 读取文件内容：先判断是否加密备份，加密则弹密码框
-                            val text = runCatching { java.io.File(path).readText() }.getOrNull()
-                            if (text == null) {
-                                SnackbarController.show("读取文件失败")
+                scope.launch {
+                    val path = DesktopActions.pickFile(
+                        filters = listOf(
+                            "认证备份文件 (*.yunx;*.json)" to "*.yunx;*.json",
+                            "所有文件 (*.*)" to "*.*"
+                        )
+                    ) ?: return@launch
+                    isImporting = true
+                    try {
+                        val text = withContext(Dispatchers.IO) {
+                            runCatching { java.io.File(path).readText() }.getOrNull()
+                        }
+                        if (text == null) {
+                            SnackbarController.show("读取文件失败")
+                            return@launch
+                        }
+                        if (AuthCrypto.isEncrypted(text)) {
+                            pendingImportContent = text
+                            showImportAuthDialog = true
+                        } else {
+                            val count = runCatching {
+                                withContext(Dispatchers.IO) { backupManager.importJson(text) }
+                            }.getOrElse { e ->
+                                SnackbarController.show("导入失败：${e.message}")
                                 return@launch
                             }
-                            if (AuthCrypto.isEncrypted(text)) {
-                                // 加密备份：关闭加载弹窗，弹解密密码框（解密在确认后执行）
-                                pendingImportContent = text
-                                showImportAuthDialog = true
-                            } else {
-                                // 明文备份：直接导入
-                                val count = runCatching {
-                                    withContext(Dispatchers.IO) { backupManager.importJson(text) }
-                                }.getOrElse { e ->
-                                    SnackbarController.show("导入失败：${e.message}")
-                                    return@launch
-                                }
-                                SnackbarController.show("已恢复 $count 个平台的认证信息")
-                            }
-                        } finally {
-                            isImporting = false
+                            SnackbarController.show("已恢复 $count 个平台的认证信息")
                         }
+                    } finally {
+                        isImporting = false
                     }
                 }
             }
@@ -951,7 +948,7 @@ fun SettingsScreen(
                         return@launch
                     }
                     val encrypted = true
-                    // 加载弹窗先关闭，再弹系统「另存为」对话框（EDT 上模态阻塞）
+                    // 关闭加载弹窗后再显示系统「另存为」面板。
                     isExporting = false
                     val target = DesktopActions.saveFile(
                         defaultName = backupManager.defaultBackupFileName(encrypted),

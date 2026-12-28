@@ -210,6 +210,7 @@ private const val TAG = "YunX-Main"
 fun MainScreen(
     /** 主窗口 X 按钮点击信号（由 Main.kt 置 true） */
     closeRequested: Boolean = false,
+    quitRequested: Boolean = false,
     /** 关闭逻辑处理完毕后回调（重置信号） */
     onCloseHandled: () -> Unit = {},
     /** 执行退出应用（淡出窗口 → exitApplication） */
@@ -369,9 +370,9 @@ fun MainScreen(
     }
 
     // 监听关闭请求信号
-    LaunchedEffect(closeRequested) {
-        if (!closeRequested) return@LaunchedEffect
-        val behavior = settings.closeBehavior
+    LaunchedEffect(closeRequested, quitRequested) {
+        if (!closeRequested && !quitRequested) return@LaunchedEffect
+        val behavior = if (quitRequested) SettingsRepository.CLOSE_BEHAVIOR_EXIT else settings.closeBehavior
         val hasActiveDownloads = tasks.any {
             it.status == DownloadTaskEntity.STATUS_DOWNLOADING || it.status == DownloadTaskEntity.STATUS_PENDING
         }

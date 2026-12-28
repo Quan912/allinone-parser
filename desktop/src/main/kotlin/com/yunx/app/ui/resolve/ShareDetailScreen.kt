@@ -64,6 +64,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -162,8 +164,10 @@ fun ShareDetailScreen(
             proceed()
         }
     }
-    // 系统返回键 → 返回上一级目录 / 根目录回输入页（而不是退出应用）
-    BackHandler { onBack() }
+    // 返回键先退出选择，再按目录层级返回。
+    BackHandler {
+        if (viewModel.multiSelectMode) viewModel.exitMultiSelect() else onBack()
+    }
     // 文件列表滚动状态（返回顶部按钮用）
     val listState = rememberLazyListState()
     val pickDownloadDir = rememberDownloadDirPicker()
@@ -190,19 +194,16 @@ fun ShareDetailScreen(
                             IconButton(onClick = { viewModel.exitMultiSelect() }) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "取消选择")
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "已选 ${viewModel.selected.size} 项",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = if (viewModel.selected.size == files.size) "已全选" else "点击选择更多文件",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            TextButton(onClick = { viewModel.toggleSelectAll(files) }) {
+                            Text(
+                                text = "已选 ${viewModel.selected.size} 项",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { viewModel.toggleSelectAll(files) },
+                                enabled = files.isNotEmpty()
+                            ) {
                                 Text(if (viewModel.selected.size == files.size) "取消全选" else "全选")
                             }
                         } else {
@@ -260,7 +261,7 @@ fun ShareDetailScreen(
             }
 
             // 返回上一级（单独列表项；根目录时不显示）
-            if (pathNames.isNotEmpty()) {
+            if (pathNames.isNotEmpty() && !viewModel.multiSelectMode) {
                 item {
                     BackToParentItem(onClick = onBack)
                 }
@@ -306,6 +307,12 @@ fun ShareDetailScreen(
                     },
                     selected = viewModel.selected.contains(file),
                     showCheckbox = viewModel.multiSelectMode,
+                    onSelectionClick = if (viewModel.isGitHubPlatform) null else {
+                        {
+                            if (viewModel.multiSelectMode) viewModel.toggleSelect(file)
+                            else viewModel.enterMultiSelect(file)
+                        }
+                    },
                     badge = fileBadge?.let { b -> { b(file) } }
                 )
             }
@@ -333,6 +340,7 @@ fun ShareDetailScreen(
         if (viewModel.multiSelectMode) {
             MultiSelectBar(
                 count = viewModel.selected.size,
+                busy = viewModel.isBatchWorking,
                 actions = buildList {
                     // 转存仅夸克分享支持
                     if (viewModel.canSave) {
@@ -343,7 +351,7 @@ fun ShareDetailScreen(
                         )
                     }
                     add(
-                        MultiSelectAction("下载", Icons.Outlined.Download, MaterialTheme.colorScheme.primary) {
+                        MultiSelectAction("下载所选", Icons.Outlined.Download, MaterialTheme.colorScheme.primary) {
                             // 百度批量下载：选中项含 >300MB 文件时先弹限速提示
                             val hasBig = viewModel.selected.any { it.fsize > BAIDU_LIMIT_BYTES }
                             if (viewModel.isBaidu && !baiduLimitDismissed && hasBig) {
@@ -665,6 +673,8 @@ internal fun ShareFileRow(
     selected: Boolean = false,
     /** 是否显示行首复选框（仅多选模式列表传 true；移动/转存等选择器不显示） */
     showCheckbox: Boolean = false,
+    /** 直接显示复选框并处理勾选，行点击仍可执行原有操作。 */
+    onSelectionClick: (() -> Unit)? = null,
     /** 文件徽章（文件名旁；GitHub Releases 最新/预发布/草稿、账号 repo Fork/语言） */
     badge: @Composable (() -> Unit)? = null,
     /** 列表项动画等（调用方传入 Modifier.animateItemIfAllowed()） */
@@ -698,12 +708,11 @@ internal fun ShareFileRow(
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 多选模式：行首复选框（仅多选列表显示）
-            if (showCheckbox) {
+            if (showCheckbox || onSelectionClick != null) {
                 Checkbox(
                     checked = selected,
-                    onCheckedChange = { onClick() },
-                    modifier = Modifier.size(36.dp)
+                    onCheckedChange = { (onSelectionClick ?: onClick)() },
+                    modifier = Modifier.size(36.dp).semantics { contentDescription = "选择 ${file.fname}" }
                 )
                 Spacer(modifier = Modifier.width(4.dp))
             }
@@ -761,11 +770,13 @@ internal fun ShareFileRow(
                     )
                 }
             }
-            Icon(
-                imageVector = Icons.Outlined.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.outline
-            )
+            if (!showCheckbox) {
+                Icon(
+                    imageVector = Icons.Outlined.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.outline
+                )
+            }
             if (onMore != null) {
                 IconButton(onClick = onMore, modifier = Modifier.size(36.dp)) {
                     Icon(

@@ -5,10 +5,12 @@ import com.yunx.app.util.DiagnosticLog
 import com.yunx.app.util.Log
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.cef.CefClient
 import org.cef.browser.CefBrowser
@@ -83,6 +85,7 @@ object HeadlessWebView {
     @Volatile private var browser: CefBrowser? = null
 
     private val browserLock = Any()
+    private var closing = false
     private val lock = Any()
     private val tokenSeq = AtomicLong(0L)
 
@@ -121,6 +124,9 @@ object HeadlessWebView {
         pollIntervalMs: Long = 120L,
         extraDocumentStartJs: List<String> = emptyList()
     ): String? {
+        if (!JcefHolder.isAvailable() && System.getProperty("os.name", "").startsWith("Mac", ignoreCase = true)) {
+            withContext(Dispatchers.IO) { JcefHolder.initBlocking() }
+        }
         if (!JcefHolder.isAvailable()) {
             DiagnosticLog.warn(
                 DiagnosticLog.NETWORK,
@@ -192,20 +198,25 @@ object HeadlessWebView {
      * 这里先关浏览器，再让 JcefHolder 释放 CefApp；任何一步失败都忽略（进程即将结束）。
      */
     fun closeQuietly() {
+        val b: CefBrowser?
+        val r: CefMessageRouter?
+        val c: CefClient?
         synchronized(browserLock) {
-            runCatching { parkScheduler.shutdownNow() }
-            val b = browser
+            if (closing) return
+            closing = true
+            b = browser
             browser = null
-            // force=true：不等待页面 beforeunload，立刻关闭
-            runCatching { b?.close(true) }
-            val r = router
+            r = router
             router = null
-            runCatching { r?.dispose() }
-            val c = client
+            c = client
             client = null
-            runCatching { c?.dispose() }
         }
-        synchronized(lock) { active = null }
+        synchronized(lock) { active.also { active = null } }?.finish(null)
+        runCatching { parkScheduler.shutdownNow() }
+        // force=true：不等待网页的 beforeunload 回调。
+        runCatching { b?.close(true) }
+        runCatching { r?.dispose() }
+        runCatching { c?.dispose() }
     }
 
     private suspend fun runSession(
@@ -254,6 +265,7 @@ object HeadlessWebView {
         }
 
         val navTask = Runnable {
+            if (!isCurrent(session)) return@Runnable
             try {
                 DiagnosticLog.event(
                     DiagnosticLog.NETWORK,
@@ -311,41 +323,46 @@ object HeadlessWebView {
      *
      * @return true 表示本次新建（已按 [initialUrl] 发起导航）；false 表示复用已有浏览器。
      */
-    private fun ensureBrowser(initialUrl: String): Boolean = synchronized(browserLock) {
-        if (browser != null) return false
-        val app = JcefHolder.app() ?: return false
+    private fun ensureBrowser(initialUrl: String): Boolean {
         var created = false
         val createTask = Runnable {
-            var c: CefClient? = null
-            var r: CefMessageRouter? = null
-            try {
-                c = app.createClient()
-                r = CefMessageRouter.create()
-                r.addHandler(queryHandler, true)
-                c.addMessageRouter(r)
-                c.addLoadHandler(loadHandler)
-                val b = c.createBrowser(initialUrl, false, false)
-                // 画布永不挂到窗口 → 等不到 addNotify 的自动创建，
-                // 必须手动触发原生浏览器创建（隐藏加载的关键，同时发起首次导航）
-                b.createImmediately()
-                client = c
-                router = r
-                browser = b
-                created = true
-            } catch (t: Throwable) {
-                Log.e(TAG, "create hidden browser failed", t)
-                runCatching { c?.let { cc -> r?.let(cc::removeMessageRouter) } }
-                runCatching { r?.dispose() }
-                runCatching { c?.dispose() }
-            }
+            synchronized(browserLock) { created = createBrowser(initialUrl) }
         }
         try {
+            // 让 EDT 在开始创建后拿锁，避免退出期间等待正卡在 invokeAndWait 的预热线程。
             if (SwingUtilities.isEventDispatchThread()) createTask.run()
             else SwingUtilities.invokeAndWait(createTask)
         } catch (t: Throwable) {
             Log.e(TAG, "ensureBrowser failed", t)
         }
-        created
+        return created
+    }
+
+    private fun createBrowser(initialUrl: String): Boolean {
+        if (closing || browser != null) return false
+        val app = JcefHolder.app() ?: return false
+        var c: CefClient? = null
+        var r: CefMessageRouter? = null
+        return try {
+            c = app.createClient()
+            r = CefMessageRouter.create()
+            r.addHandler(queryHandler, true)
+            c.addMessageRouter(r)
+            c.addLoadHandler(loadHandler)
+            val b = c.createBrowser(initialUrl, false, false)
+            // 画布永不挂到窗口，由这里触发原生创建和首次导航。
+            b.createImmediately()
+            client = c
+            router = r
+            browser = b
+            true
+        } catch (t: Throwable) {
+            Log.e(TAG, "create hidden browser failed", t)
+            runCatching { c?.let { cc -> r?.let(cc::removeMessageRouter) } }
+            runCatching { r?.dispose() }
+            runCatching { c?.dispose() }
+            false
+        }
     }
 
     /** 只创建一次、被所有会话复用的查询处理器：按前缀分发，并用 token 过滤迟到回调。 */

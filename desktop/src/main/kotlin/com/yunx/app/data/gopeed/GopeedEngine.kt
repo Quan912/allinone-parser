@@ -247,6 +247,10 @@ object GopeedEngine {
                 // stdout/stderr 落地到文件：既不阻塞子进程，也留一份可排查的运行日志
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(log))
                 .redirectError(ProcessBuilder.Redirect.appendTo(log))
+            if (System.getProperty("os.name", "").contains("mac", ignoreCase = true)) {
+                // Let WebSeeds serve smaller ranges concurrently, especially for selected torrent files.
+                pb.environment().putIfAbsent("TORRENT_WEBSEED_REQUEST_CHUNK_SIZE", "1048576")
+            }
             val p = pb.start()
             process = p
             startedAtMs = System.currentTimeMillis()

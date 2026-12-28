@@ -6,9 +6,16 @@ import androidx.compose.runtime.setValue
 import com.yunx.app.AppContext
 import com.yunx.app.util.Log
 import me.friwi.jcefmaven.CefAppBuilder
+import me.friwi.jcefmaven.MavenCefAppHandlerAdapter
 import org.cef.CefApp
 import org.cef.CefSettings
 import java.io.File
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.locks.ReentrantLock
+import javax.swing.SwingUtilities
+import kotlin.concurrent.withLock
 
 /**
  * JCEF（内嵌 Chromium）全局持有者。
@@ -17,7 +24,7 @@ import java.io.File
  * - Windows/Linux：后台线程初始化（initInBackground），不阻塞窗口显示。
  *   依据：CefApp 的 CEF 消息循环由内部 workTimer_（Swing Timer）在 AWT EDT 上泵动，
  *   与调用 CefInitialize 的线程无关；且消息泵本来就要等 EDT 转起来才工作。
- * - macOS：保持阻塞式主线程初始化（AppKit 要求主线程）。
+ * - macOS：打开登录页或需要网页解析时再初始化。JCEF 会在内部把原生初始化派发到 EDT。
  *
  * 可靠性策略：
  * - 单次初始化最多尝试 [MAX_INIT_ATTEMPTS] 次（含短退避），失败常见诱因是上次异常退出
@@ -45,18 +52,24 @@ object JcefHolder {
     var browserReady by mutableStateOf(false)
         private set
 
-    private val lock = Any()
+    private val initLock = ReentrantLock()
+    private val initThreadLock = Any()
     private var initThread: Thread? = null
+    private val macShutdown = CompletableFuture<Unit>()
+
+    @Volatile
+    private var shuttingDown = false
 
     /** 一次性：本次进程是否已做过「上次异常退出」的检测（多次重试只做一次） */
     @Volatile
     private var crashRecoveryDone = false
 
     fun initBlocking() {
-        synchronized(lock) {
-            if (browserReady) return
+        initLock.withLock {
+            if (browserReady || shuttingDown) return
             var lastError: Throwable? = null
             for (attempt in 1..MAX_INIT_ATTEMPTS) {
+                if (shuttingDown) return
                 try {
                     if (attempt > 1) {
                         Log.w(TAG, "JCEF init retry #$attempt")
@@ -65,6 +78,13 @@ object JcefHolder {
                     killStaleJcefHelpers()
                     recoverFromAbnormalExit()
                     val builder = CefAppBuilder()
+                    if (System.getProperty("os.name", "").startsWith("Mac", ignoreCase = true)) {
+                        builder.setAppHandler(object : MavenCefAppHandlerAdapter() {
+                            override fun stateHasChanged(state: CefApp.CefAppState) {
+                                if (state == CefApp.CefAppState.TERMINATED) macShutdown.complete(Unit)
+                            }
+                        })
+                    }
                     val installDir = File(AppContext.cacheDir, "jcef-bundle")
                     builder.setInstallDir(installDir)
                     // 发布包带的是 app\jcef-natives.tar.gz（不含原生 jar）：
@@ -106,8 +126,8 @@ object JcefHolder {
      * 完成后 [browserReady] 置为 true，登录页自动切换为内嵌浏览器模式。
      */
     fun initInBackground() {
-        synchronized(lock) {
-            if (browserReady) return
+        synchronized(initThreadLock) {
+            if (browserReady || shuttingDown) return
             if (initThread?.isAlive == true) return
             initThread = Thread({ initBlocking() }, "JCEF-Init").apply {
                 isDaemon = true
@@ -116,9 +136,40 @@ object JcefHolder {
         }
     }
 
-    fun app(): CefApp? = cefApp
+    fun app(): CefApp? = if (shuttingDown) null else cefApp
 
-    fun isAvailable(): Boolean = browserReady
+    fun isAvailable(): Boolean = browserReady && !shuttingDown
+
+    /** 请求 AWT 关闭浏览器，在后台等待 CEF 真正完成退出，再清除运行标记。 */
+    fun closeForMacExit(closeBrowsers: () -> Unit): Boolean {
+        shuttingDown = true
+        return runCatching {
+            val timeout = TimeUnit.SECONDS.toNanos(3)
+            val started = System.nanoTime()
+            // 等待已开始的初始化完成，避免在 CEF 正加载原生库时退出。
+            if (!initLock.tryLock(timeout, TimeUnit.NANOSECONDS)) throw TimeoutException()
+            val app = try { cefApp } finally { initLock.unlock() }
+            if (app == null) return true
+            SwingUtilities.invokeLater {
+                runCatching {
+                    closeBrowsers()
+                    if (CefApp.getState() == CefApp.CefAppState.TERMINATED) {
+                        macShutdown.complete(Unit)
+                    } else {
+                        app.dispose()
+                    }
+                }.onFailure { macShutdown.completeExceptionally(it) }
+            }
+            macShutdown.get(timeout - (System.nanoTime() - started), TimeUnit.NANOSECONDS)
+            cefApp = null
+            runningMarker().delete()
+            Log.i(TAG, "内嵌浏览器已退出")
+            true
+        }.getOrElse {
+            Log.w(TAG, "内嵌浏览器未能及时退出: ${it.javaClass.simpleName}")
+            false
+        }
+    }
 
     /**
      * 清理上次异常退出残留的 CEF 子进程：它们持有缓存目录/配置锁，

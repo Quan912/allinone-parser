@@ -396,9 +396,9 @@ class ResolveViewModel(
     var downloadStarted by mutableStateOf(false)
         private set
 
-    // ---------- 长按多选（解析页文件列表） ----------
+    // ---------- 多选（解析页文件列表） ----------
 
-    /** 多选模式（长按进入） */
+    /** 多选模式（勾选、右键或长按进入） */
     var multiSelectMode by mutableStateOf(false)
         private set
 
@@ -446,6 +446,7 @@ class ResolveViewModel(
 
     /** 批量转存到网盘根目录（夸克 / 迅雷 / 百度分平台；仅支持转存的平台） */
     fun batchSaveToCloud() {
+        if (_selected.isEmpty() || isBatchWorking) return
         val files = _selected.toList()
         val s = session ?: return
         viewModelScope.launch {
@@ -530,6 +531,7 @@ class ResolveViewModel(
 
     /** 批量下载：逐个取直链入队（选中文件夹时递归下载整个文件夹并保持目录结构，全部获取完再统一切到下载页） */
     fun batchDownload(saveDir: String = "") {
+        if (_selected.isEmpty() || isBatchWorking) return
         // GitHub 分支：无需凭证/取链 API，逐文件构造直链入队（代码文件夹递归收集 blob）
         if (currentPlatform == SharePlatform.GITHUB) {
             batchGitHubDownload(saveDir)
@@ -560,15 +562,31 @@ class ResolveViewModel(
                 }
                 // 展开选中项：文件直接加入，文件夹递归收集（相对路径 = 文件夹名/子/...）
                 val tasks = mutableListOf<Pair<ShareFile, String>>()
+                var failCount = 0
+                var firstFailReason: String? = null
                 for (file in files) {
+                    if (batchCancelRequested) break
                     if (file.isdir) {
-                        collectShareFolder(s, file.fid, file.fname, quarkCred, tasks, 0)
+                        runCatching {
+                            collectShareFolder(s, file.fid, file.fname, quarkCred, tasks, 0)
+                        }.onFailure { error ->
+                            if (error is kotlinx.coroutines.CancellationException) throw error
+                            failCount++
+                            if (firstFailReason == null) {
+                                firstFailReason = "${file.fname}：${error.message ?: "读取文件夹失败"}"
+                            }
+                        }
                     } else {
                         tasks.add(file to "")
                     }
                 }
+                if (batchCancelRequested) {
+                    downloadError = "已中断批量下载"
+                    exitMultiSelect()
+                    return@launch
+                }
                 if (tasks.isEmpty()) {
-                    downloadError = "所选文件夹为空"
+                    downloadError = firstFailReason ?: "所选文件夹为空"
                     exitMultiSelect()
                     return@launch
                 }
@@ -616,8 +634,6 @@ class ResolveViewModel(
                 }
                 // 轮换池只剩 1 个可用账号时自然退回单账号（fileCred = credentialPool[0]）
                 var okCount = 0
-                var failCount = 0
-                var firstFailReason: String? = null
                 // 「有多少个账号成功」：真正成功取到过直链的账号集合
                 val successfulCredentials = linkedSetOf<String>()
                 var interrupted = false
@@ -711,10 +727,10 @@ class ResolveViewModel(
         result: MutableList<Pair<ShareFile, String>>,
         depth: Int
     ) {
-        if (depth > 12) return
-        val files = runCatching {
-            currentRepo().listFiles(s, dirFid, credential).getOrNull() ?: emptyList()
-        }.getOrDefault(emptyList())
+        if (batchCancelRequested) return
+        check(depth <= 12) { "文件夹层级过深" }
+        val files = currentRepo().listFiles(s, dirFid, credential).getOrThrow()
+        if (batchCancelRequested) return
         files.filter { !it.isdir }.forEach { result.add(it to "$prefix/${it.fname}") }
         files.filter { it.isdir }.forEach {
             collectShareFolder(s, it.fid, "$prefix/${it.fname}", credential, result, depth + 1)
@@ -885,6 +901,7 @@ class ResolveViewModel(
 
     /** 开始解析：链接 → token →（密码）→ 根目录列表 */
     fun startResolve(link: String, pwd: String?) {
+        exitMultiSelect()
         lastResolveInput = link
         currentLink = link
         currentPwd = pwd
@@ -1689,6 +1706,7 @@ class ResolveViewModel(
 
     /** 返回输入页 */
     fun backToInput() {
+        exitMultiSelect()
         session = null
         downloadLink = null
         currentLink = null

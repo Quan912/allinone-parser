@@ -6,11 +6,14 @@ import com.sun.jna.platform.win32.Shell32
 import com.sun.jna.platform.win32.Shell32Util
 import com.sun.jna.platform.win32.WinReg
 import com.sun.jna.platform.win32.WinUser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import javax.swing.JFileChooser
 import javax.swing.UIManager
@@ -217,7 +220,7 @@ object DesktopActions {
      *
      * @return 选中目录绝对路径；取消返回 null
      */
-    fun pickDirectory(): String? {
+    suspend fun pickDirectory(): String? {
         val osName = System.getProperty("os.name", "").lowercase()
         val isMac = osName.contains("mac") || osName.contains("darwin")
 
@@ -228,8 +231,10 @@ object DesktopActions {
             //   回退语义：仅 osascript **无法启动/异常退出**（IOException）才回退 Swing 选择器；
             //   用户取消返回 null（不回退，否则取消后还会弹第二个对话框）。
             return try {
-                MacNativeDialogs.pick(directories = true, defaultDir = defaultDownloadDir)
-            } catch (e: java.io.IOException) {
+                runInterruptible(Dispatchers.IO) {
+                    MacNativeDialogs.pick(directories = true, defaultDir = defaultDownloadDir)
+                }
+            } catch (_: IOException) {
                 swingDirectoryChooser()
             }
         }
@@ -279,11 +284,17 @@ object DesktopActions {
      * @param filters 文件类型过滤器（显示名 to 通配符），空则不过滤
      * @return 选中文件绝对路径；取消返回 null
      */
-    fun pickFile(filters: List<Pair<String, String>> = emptyList()): String? {
+    suspend fun pickFile(filters: List<Pair<String, String>> = emptyList()): String? {
         val osName = System.getProperty("os.name", "").lowercase()
         val isMac = osName.contains("mac") || osName.contains("darwin")
 
-        if (isMac) return awtPickFile("选择文件")
+        if (isMac) return try {
+            runInterruptible(Dispatchers.IO) {
+                MacNativeDialogs.pick(directories = false, defaultDir = defaultDownloadDir)
+            }
+        } catch (_: IOException) {
+            swingFileChooser("选择文件")
+        }
 
         if (WindowsTitleBar.isWindows) {
             return when (val r = WindowsFilePicker.pickFile(
@@ -310,7 +321,7 @@ object DesktopActions {
      * @param defaultExtension 用户省略扩展名时自动补全（null 不补）
      * @return 目标文件绝对路径；取消返回 null
      */
-    fun saveFile(
+    suspend fun saveFile(
         defaultName: String,
         title: String,
         filters: List<Pair<String, String>> = emptyList(),
@@ -319,7 +330,13 @@ object DesktopActions {
         val osName = System.getProperty("os.name", "").lowercase()
         val isMac = osName.contains("mac") || osName.contains("darwin")
 
-        if (isMac) return awtSaveFile(defaultName, title)
+        if (isMac) return try {
+            runInterruptible(Dispatchers.IO) {
+                MacNativeDialogs.save(defaultName, defaultDir = defaultDownloadDir)
+            }
+        } catch (_: IOException) {
+            swingFileChooser(title, defaultName)
+        }
 
         if (WindowsTitleBar.isWindows) {
             return when (val r = WindowsFilePicker.saveFile(
@@ -378,23 +395,6 @@ object DesktopActions {
 
     /** AWT 旧式文件选择对话框（Windows COM 不可用 / 非 Windows 回退） */
     private fun awtPickFile(title: String): String? = onEdt {
-        // ★ Mac 移植：mac 走 osascript 系统原生面板，失败回退 JFileChooser
-        if (isMacOS) {
-            val native = try {
-                MacNativeDialogs.pick(directories = false, defaultDir = defaultDownloadDir)
-            } catch (e: java.io.IOException) {
-                null
-            }
-            if (native != null) return@onEdt native
-            try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) } catch (_: Exception) {}
-            val chooser = JFileChooser(FileSystemView.getFileSystemView())
-            chooser.fileSelectionMode = JFileChooser.FILES_ONLY
-            chooser.dialogTitle = title
-            chooser.currentDirectory = defaultDownloadDir
-            return@onEdt if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-                chooser.selectedFile?.absolutePath
-            } else null
-        }
         val dialog = FileDialog(dialogParent(), title, FileDialog.LOAD)
         dialog.isVisible = true
         val dir = dialog.directory
@@ -405,24 +405,6 @@ object DesktopActions {
 
     /** AWT 旧式另存为对话框（Windows COM 不可用 / 非 Windows 回退） */
     private fun awtSaveFile(defaultName: String, title: String): String? = onEdt {
-        // ★ Mac 移植：mac 走 osascript 原生「另存为」，失败回退 JFileChooser
-        if (isMacOS) {
-            val native = try {
-                MacNativeDialogs.save(defaultName, defaultDir = defaultDownloadDir)
-            } catch (e: java.io.IOException) {
-                null
-            }
-            if (native != null) return@onEdt native
-            try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) } catch (_: Exception) {}
-            val chooser = JFileChooser(FileSystemView.getFileSystemView())
-            chooser.fileSelectionMode = JFileChooser.FILES_ONLY
-            chooser.dialogTitle = title
-            chooser.currentDirectory = defaultDownloadDir
-            chooser.selectedFile = File(defaultDownloadDir, defaultName)
-            return@onEdt if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
-                chooser.selectedFile?.absolutePath
-            } else null
-        }
         val dialog = FileDialog(dialogParent(), title, FileDialog.SAVE)
         dialog.file = defaultName
         dialog.directory = defaultDownloadDir.absolutePath
@@ -431,6 +413,20 @@ object DesktopActions {
         val file = dialog.file
         dialog.dispose()
         if (dir != null && file != null) File(dir, file).absolutePath else null
+    }.getOrNull()
+
+    private fun swingFileChooser(title: String, defaultName: String? = null): String? = onEdt {
+        val chooser = JFileChooser(defaultDownloadDir).apply {
+            dialogTitle = title
+            fileSelectionMode = JFileChooser.FILES_ONLY
+        }
+        val result = if (defaultName == null) {
+            chooser.showOpenDialog(dialogParent())
+        } else {
+            chooser.selectedFile = File(defaultDownloadDir, defaultName)
+            chooser.showSaveDialog(dialogParent())
+        }
+        chooser.selectedFile?.absolutePath?.takeIf { result == JFileChooser.APPROVE_OPTION }
     }.getOrNull()
 
     /**

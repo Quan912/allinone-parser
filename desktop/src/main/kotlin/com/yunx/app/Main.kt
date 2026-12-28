@@ -21,6 +21,7 @@ import com.yunx.app.ui.jcef.JcefHolder
 import com.yunx.app.ui.theme.ComposeEmptyActivityTheme
 import com.yunx.app.util.DarkMode
 import com.yunx.app.util.DesktopActions
+import com.yunx.app.util.MacAppActivation
 import com.yunx.app.util.RenderApiChooser
 import com.yunx.app.util.SingleInstance
 import com.yunx.app.util.TrayManager
@@ -28,6 +29,10 @@ import com.yunx.app.util.Win32PopupMenu
 import com.yunx.app.util.WindowFx
 import com.yunx.app.util.WindowsTitleBar
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import java.awt.Desktop
+import java.awt.EventQueue
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.system.exitProcess
 
 // WindowExceptionHandler 在 Compose 1.7 仍标注为实验 API；本项目锁 1.7.3，用它是为了
 // 关掉「退出时弹原生 Error 对话框」这个默认行为（见 application{} 里的 windowErrorHandler）
@@ -131,17 +136,9 @@ fun main(args: Array<String>) {
         return
     }
 
-    // 启动优化：JCEF（内嵌 Chromium）初始化耗时数秒、首次运行解包 200MB 更久，
-    // 若在主线程同步初始化会阻塞窗口显示。Windows/Linux 下改为窗口显示后后台初始化
-    // （CEF 消息循环由 CefApp 内部 Swing Timer 在 AWT EDT 泵动，与初始化线程无关）。
-    // macOS 受 AppKit 主线程约束，保持阻塞式初始化。
     val isMac = System.getProperty("os.name", "").lowercase().contains("mac")
-    if (isMac) {
-        JcefHolder.initBlocking()
-    }
 
-    // 进程退出前：先把 WAL 落回主库（否则数据只留在 -wal 里，异常退出后可能整库丢失），
-    // 再尽力释放 JCEF
+    // 进程退出前把 WAL 落回主库。macOS 的内嵌浏览器在界面退出前释放。
     Runtime.getRuntime().addShutdownHook(
         Thread {
             // 正常退出标记：下次日志里如果「有 diagnostic_session_start 却没有 session_end」，
@@ -149,11 +146,11 @@ fun main(args: Array<String>) {
             runCatching { com.yunx.app.util.DiagnosticLog.sessionEnd() }
             com.yunx.app.data.bridge.BrowserBridgeServer.stop()
             com.yunx.app.data.db.AppDatabase.checkpointOnExit()
-            // ★ CEF 的约定：所有 browser 关闭之后才能 CefShutdown。过去直接 dispose CefApp，
-            //   等于在隐藏浏览器还活着时强关，GPU / renderer 子进程会被硬杀 ——
-            //   Windows 上就表现为「退出瞬间闪两个崩溃报告框」
-            runCatching { HeadlessWebView.closeQuietly() }
-            JcefHolder.disposeQuietly()
+            if (!isMac) {
+                // CEF 要求先关闭所有 browser，否则原生子进程会被硬杀。
+                runCatching { HeadlessWebView.closeQuietly() }
+                JcefHolder.disposeQuietly()
+            }
         }
     )
 
@@ -168,8 +165,46 @@ fun main(args: Array<String>) {
         var mainWindow: java.awt.Frame? = null
         // 关闭请求信号：点击窗口 X 时置 true，由 MainScreen 决定退出 / 托盘 / 询问
         var closeRequested by remember { mutableStateOf(false) }
+        var quitRequested by remember { mutableStateOf(false) }
         // 抑制关闭请求：程序化隐藏窗口（最小化到托盘）时为 true，避免 onCloseRequest 重跑导致弹窗闪烁
         var suppressCloseRequest by remember { mutableStateOf(false) }
+        var allowStartupActivation by remember { mutableStateOf(true) }
+        val exiting = remember { AtomicBoolean(false) }
+        val hideMacWindow = {
+            allowStartupActivation = false
+            if (!MacAppActivation.hideApp()) mainWindow?.extendedState = java.awt.Frame.ICONIFIED
+        }
+        val requestExit: () -> Unit = exit@{
+            if (!exiting.compareAndSet(false, true)) return@exit
+            saveWindowPosition(mainWindow)
+            val frame = mainWindow
+            if (isMac) {
+                hideMacWindow()
+                Thread({
+                    if (JcefHolder.closeForMacExit(HeadlessWebView::closeQuietly)) {
+                        EventQueue.invokeLater { exitApplication() }
+                    } else {
+                        // 即使原生浏览器未响应，也要运行数据库和插件桥的退出钩子。
+                        exitProcess(0)
+                    }
+                }, "YunX-Exit").start()
+            } else if (frame != null) {
+                WindowFx.fadeOutThen(frame) { exitApplication() }
+            } else {
+                exitApplication()
+            }
+        }
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            val desktop = if (isMac && Desktop.isDesktopSupported()) Desktop.getDesktop() else null
+            val handlesQuit = desktop?.isSupported(Desktop.Action.APP_QUIT_HANDLER) == true
+            if (handlesQuit) {
+                desktop?.setQuitHandler { _, response ->
+                    response.cancelQuit()
+                    EventQueue.invokeLater { if (!exiting.get()) quitRequested = true }
+                }
+            }
+            onDispose { if (handlesQuit) desktop?.setQuitHandler(null) }
+        }
         // 启动器闪屏模式（launcher 注入 YUNXPC_SPLASH=1）：窗口可见性由 Compose 控制，
         // WindowFx 在窗口显示瞬间把透明度压到 0，内容首帧就绪后渐入，与闪屏淡出交叉衔接。
         // 注意：不能用 Window(visible=false) + 外部 setVisible(true)——Compose 状态同步会
@@ -235,7 +270,7 @@ fun main(args: Array<String>) {
         androidx.compose.runtime.CompositionLocalProvider(*providedValues) {
         Window(
             onCloseRequest = {
-                if (!suppressCloseRequest) closeRequested = true
+                if (!suppressCloseRequest && !exiting.get()) closeRequested = true
             },
             title = "云析 YunX-Desktop",
             state = windowState,
@@ -252,30 +287,6 @@ fun main(args: Array<String>) {
                 ClipboardLinkController.mainWindow = mainWindow
                 // ★ Mac 移植：文件对话框的父窗口（原生面板定位依赖它，缺省会跑到屏幕外）
                 DesktopActions.mainWindow = mainWindow
-                // ★ 诊断：记录所有鼠标按下与窗口焦点事件（排查「首次点击被吞」）
-                runCatching {
-                    java.awt.Toolkit.getDefaultToolkit().addAWTEventListener({ ev ->
-                        when (val e = ev) {
-                            is java.awt.event.MouseEvent -> if (e.id == java.awt.event.MouseEvent.MOUSE_PRESSED) {
-                                com.yunx.app.util.Log.i(
-                                    "YunX-ClickDiag",
-                                    "AWT press@${e.xOnScreen},${e.yOnScreen} src=${e.source?.javaClass?.simpleName} " +
-                                        "winFocused=${mainWindow?.isFocused}"
-                                )
-                            }
-                            is java.awt.event.WindowEvent -> when (e.id) {
-                                java.awt.event.WindowEvent.WINDOW_GAINED_FOCUS ->
-                                    com.yunx.app.util.Log.i("YunX-ClickDiag", "WINDOW_GAINED_FOCUS ${(e.window as? java.awt.Frame)?.title}")
-                                java.awt.event.WindowEvent.WINDOW_LOST_FOCUS ->
-                                    com.yunx.app.util.Log.i("YunX-ClickDiag", "WINDOW_LOST_FOCUS ${(e.window as? java.awt.Frame)?.title}")
-                                java.awt.event.WindowEvent.WINDOW_ACTIVATED ->
-                                    com.yunx.app.util.Log.i("YunX-ClickDiag", "WINDOW_ACTIVATED ${(e.window as? java.awt.Frame)?.title}")
-                                java.awt.event.WindowEvent.WINDOW_DEACTIVATED ->
-                                    com.yunx.app.util.Log.i("YunX-ClickDiag", "WINDOW_DEACTIVATED ${(e.window as? java.awt.Frame)?.title}")
-                            }
-                        }
-                    }, java.awt.AWTEvent.MOUSE_EVENT_MASK or java.awt.AWTEvent.WINDOW_EVENT_MASK)
-                }
             }
             // 「上次关闭位置」/「自定义」还原：用 AWT 屏幕像素坐标，避开 WindowState 的 dp/density 换算。
             // 只在启动时执行一次；记录的坐标不可见（如副屏被拔掉）时不动，交给平台默认位置。
@@ -287,74 +298,21 @@ fun main(args: Array<String>) {
                         restoreWindowPosition(window as? java.awt.Frame, com.yunx.app.data.prefs.SettingsRepository().windowCustomPosition)
                 }
             }
-            // ★ Mac 移植：主动把窗口变成 key window（获得键盘焦点）。
-            //   mac 上 JCEF 是阻塞式初始化（窗口显示前先起 Chromium，数秒），期间 app 已激活；
-            //   窗口真正出现时 macOS 不一定把它设为 key——用户「第一次点击」会被系统拿去激活窗口
-            //   （click-through 保护），落到控件上要等第二次。
-            //   三段式修复：① Java 层 toFront+requestFocus；② 原生层 [NSApp activateIgnoringOtherApps:]
-            //   激活应用；③ `open -a` 自我唤起（LaunchServices，最可靠，兼把主窗口带回最前）。
-            //   窗口显示初期有竞态，150/400/900ms 各试一轮。
+            // 首次显示后只请求一次焦点，避免与系统的应用切换和 Dock 唤醒争抢。
             androidx.compose.runtime.LaunchedEffect(Unit) {
-                if (System.getProperty("os.name", "").lowercase().contains("mac")) {
-                    val appBundle = System.getProperty("jpackage.app-path")?.let { p ->
-                        java.io.File(p).parentFile?.parentFile
-                            ?.takeIf { it.isDirectory && it.name.endsWith(".app") }
-                    }
-                    // 启动期持续校正窗口焦点：首个 8 秒内每 500ms 检查一次 window.isFocused，
-                    // 未获得焦点就重新 toFront+requestFocus（含 NSApp 激活兜底）。
-                    // 原因：窗口出现初期 key 状态未稳定时，用户的第一次点击会被 macOS
-                    // 拿去激活窗口（click-through 保护），表现为「要点两次」。
-                    var hadFocus = false
-                    repeat(16) {
-                        kotlinx.coroutines.delay(500)
-                        if (!window.isFocused) {
-                            runCatching {
-                                window.toFront()
-                                window.requestFocus()
-                            }
-                            runCatching { com.yunx.app.util.MacAppActivation.activateIgnoringOtherApps() }
-                            if (appBundle != null) {
-                                runCatching { ProcessBuilder("open", "-a", appBundle.absolutePath).start() }
-                            }
-                        } else {
-                            hadFocus = true
-                            if (it > 4) return@LaunchedEffect // 已稳定获得焦点，提前结束
-                        }
-                    }
-                    if (!hadFocus) {
-                        com.yunx.app.util.Log.w("YunX-Focus", "启动 8 秒内窗口始终未获得焦点")
-                    }
+                if (!isMac) return@LaunchedEffect
+                kotlinx.coroutines.delay(150)
+                if (allowStartupActivation && !window.isFocused) {
+                    MacAppActivation.requestForeground()
+                    window.requestFocus()
                 }
             }
-            // 窗口出现后再后台启动 JCEF，登录页通过 browserReady 状态自动切换
+            // macOS 的窗口态浏览器会创建原生宿主窗口。只在实际解析/登录时创建，
+            // 避免空闲时自动打开网页、抢夺主窗口焦点和触发后台视频解码。
             androidx.compose.runtime.LaunchedEffect(Unit) {
-                JcefHolder.initInBackground()
-                // 预热抖音解析用的隐藏浏览器：实测单次解析耗时几乎全在 Chromium
-                // 冷启动与 acrawler 挑战上（诊断日志 1.8~9.4s），提前把浏览器与站点
-                // Cookie 热起来，用户真正粘贴链接时即可省掉这段冷启动。
-                // ★ Mac 移植：JCEF 的隐藏浏览器曾创建 0×0 原生窗口抢走 key 状态
-                //   （首次点击被吞的元凶之一）。处理：启动期只做零尺寸窗口防御性清理，
-                //   **预热延迟到 30 秒后**再执行——此时主窗口已稳定为 key，即使预热产生
-                //   副作用窗口也不会干扰用户交互；预热仍能省掉首次抖音解析的冷启动。
-                if (!System.getProperty("os.name", "").lowercase().contains("mac")) {
+                if (!isMac) {
+                    JcefHolder.initInBackground()
                     HeadlessWebView.prewarm("https://www.douyin.com/")
-                } else {
-                    // 防御性清理：万一 JCEF 初始化仍产生了零尺寸窗口，隐藏并移出屏幕，
-                    // 避免它继续抢 key 状态（对已存在窗口做一次收尾处理）
-                    kotlinx.coroutines.delay(3000)
-                    runCatching {
-                        java.awt.Window.getWindows().forEach { w ->
-                            if (w.width <= 1 && w.height <= 1 && w !== window) {
-                                runCatching {
-                                    w.isVisible = false
-                                    w.focusableWindowState = false
-                                }
-                            }
-                        }
-                    }
-                    // 启动 30 秒后再预热：此时主窗口已稳定获得 key，用户交互不再受影响
-                    kotlinx.coroutines.delay(30_000)
-                    runCatching { HeadlessWebView.prewarm("https://www.douyin.com/") }
                 }
             }
             // 启动淡入：窗口 displayable 后压 0 → 等内容就绪 → 渐入
@@ -382,12 +340,7 @@ fun main(args: Array<String>) {
                                 )
                                 when (cmd) {
                                     1 -> DesktopActions.bringWindowToFront(mainWindow)
-                                    2 -> {
-                                        saveWindowPosition(mainWindow)
-                                        val w = mainWindow
-                                        if (w != null) WindowFx.fadeOutThen(w) { exitApplication() }
-                                        else exitApplication()
-                                    }
+                                    2 -> requestExit()
                                 }
                             }
                         )
@@ -397,12 +350,7 @@ fun main(args: Array<String>) {
                             items = listOf(
                                 "显示主窗口" to { DesktopActions.bringWindowToFront(mainWindow) },
                                 "-" to {},
-                                "退出" to {
-                                    saveWindowPosition(mainWindow)
-                                    val w = mainWindow
-                                    if (w != null) WindowFx.fadeOutThen(w) { exitApplication() }
-                                    else exitApplication()
-                                }
+                                "退出" to requestExit
                             ),
                             onLeftClick = { DesktopActions.bringWindowToFront(mainWindow) }
                         )
@@ -412,25 +360,21 @@ fun main(args: Array<String>) {
             ComposeEmptyActivityTheme {
                 MainScreen(
                     closeRequested = closeRequested,
-                    onCloseHandled = { closeRequested = false },
-                    onExitApplication = {
-                        saveWindowPosition(mainWindow)
-                        val w = mainWindow
-                        if (w != null) WindowFx.fadeOutThen(w) { exitApplication() }
-                        else exitApplication()
+                    quitRequested = quitRequested,
+                    onCloseHandled = {
+                        closeRequested = false
+                        quitRequested = false
                     },
+                    onExitApplication = requestExit,
                     onMinimizeToTray = {
                         // 记录当前窗口位置（下次启动「上次关闭位置」可还原）
                         saveWindowPosition(mainWindow)
-                        if (System.getProperty("os.name", "").lowercase().contains("mac")) {
+                        if (isMac) {
                             // ★ Mac 移植：用系统级「隐藏应用」(Cmd+H 等价) 代替隐藏窗口。
                             //   理由：① AWT isVisible=false 会被 Compose 状态同步回滚；
                             //   ② 隐藏窗口后点 Dock 图标唤不回（AWT 不处理 reopen 事件）；
                             //   ③ NSApp hide 由 macOS 托管——点 Dock 图标必定恢复，是系统级保证。
-                            if (!com.yunx.app.util.MacAppActivation.hideApp()) {
-                                // 原生调用失败时退回最小化到 Dock
-                                mainWindow?.extendedState = java.awt.Frame.ICONIFIED
-                            }
+                            hideMacWindow()
                         } else {
                             // 隐藏窗口前先抑制关闭请求，避免 Compose 把 hide 当作 close 重跑逻辑
                             suppressCloseRequest = true

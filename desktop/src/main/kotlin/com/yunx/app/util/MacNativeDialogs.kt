@@ -1,7 +1,9 @@
 package com.yunx.app.util
 
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * ★ Mac 移植：macOS 原生文件/目录选择器（经 `osascript` 调用系统面板）。
@@ -20,6 +22,7 @@ object MacNativeDialogs {
 
     /** 单个子进程等待上限：用户不点就一直等（面板是模态的） */
     private const val WAIT_HOURS = 1L
+    private val waitingForPanel = AtomicBoolean(false)
 
     /**
      * 弹出原生选择器。
@@ -61,28 +64,26 @@ object MacNativeDialogs {
      * - 调用失败（无法启动/其它错误）→ 抛 [IOException]，调用方可回退备用方案
      */
     private fun exec(script: String): String? {
-        val p = try {
-            ProcessBuilder("osascript", "-e", script)
-                .redirectErrorStream(false)
-                .start()
-        } catch (e: java.io.IOException) {
-            Log.w(TAG, "osascript 无法启动: ${e.message}")
-            throw java.io.IOException("osascript 无法启动：${e.message}", e)
+        if (!waitingForPanel.compareAndSet(false, true)) return null
+        try {
+            val process = ProcessBuilder("osascript", "-e", script).start()
+            try {
+                // 脚本只输出单条路径或系统错误。先等待进程，使超时和协程取消能中止面板。
+                if (!process.waitFor(WAIT_HOURS, TimeUnit.HOURS)) throw IOException("选择器超时未完成")
+                if (process.exitValue() == 0) {
+                    return process.inputStream.bufferedReader().use { it.readText() }.trim().takeIf { it.isNotBlank() }
+                }
+                val error = process.errorStream.bufferedReader().use { it.readText() }
+                if (error.contains("-128") || error.contains("User canceled")) return null
+                throw IOException("选择器异常退出（${process.exitValue()}）：${error.take(120)}")
+            } finally {
+                if (process.isAlive) process.destroyForcibly()
+            }
+        } catch (e: IOException) {
+            Log.w(TAG, "${e.message}")
+            throw e
+        } finally {
+            waitingForPanel.set(false)
         }
-        val out = p.inputStream.bufferedReader().readText()
-        val err = p.errorStream.bufferedReader().readText()
-        if (!p.waitFor(WAIT_HOURS, TimeUnit.HOURS)) {
-            runCatching { p.destroyForcibly() }
-            Log.w(TAG, "osascript 超时未完成")
-            throw java.io.IOException("选择器超时未完成")
-        }
-        if (p.exitValue() != 0) {
-            // 用户取消：退出码 1，stderr 含 "User canceled"/"-128" —— 正常取消，静默返回 null
-            val cancelled = err.contains("-128") || err.contains("User canceled")
-            if (cancelled) return null
-            Log.w(TAG, "osascript 退出码 ${p.exitValue()}: ${err.take(120)}")
-            throw java.io.IOException("选择器异常退出（${p.exitValue()}）：${err.take(120)}")
-        }
-        return out.trim().takeIf { it.isNotBlank() }
     }
 }

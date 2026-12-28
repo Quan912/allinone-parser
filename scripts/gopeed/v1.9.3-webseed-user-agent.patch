@@ -1,0 +1,49 @@
+diff --git a/internal/protocol/bt/fetcher.go b/internal/protocol/bt/fetcher.go
+index d9202dd..38566df 100644
+--- a/internal/protocol/bt/fetcher.go
++++ b/internal/protocol/bt/fetcher.go
+@@ -5,6 +5,7 @@ import (
+ 	"context"
+ 	"fmt"
+ 	"io"
++	"net/http"
+ 	"net/url"
+ 	"os"
+ 	"path/filepath"
+@@ -77,6 +78,16 @@ func (f *Fetcher) initClient() (err error) {
+ 	cfg.ExtendedHandshakeClientVersion = fmt.Sprintf("Gopeed %s", base.Version)
+ 	cfg.ListenPort = f.config.ListenPort
+ 	cfg.HTTPProxy = f.ctl.GetProxy(f.meta.Req.Proxy)
++	// Identify the client on BT HTTP requests, including WebSeed range requests.
++	// Anacrolix otherwise uses Go's generic default user agent for WebSeeds.
++	cfg.WebTransport = btWebTransport{
++		RoundTripper: &http.Transport{
++			Proxy:           cfg.HTTPProxy,
++			DialContext:     cfg.HTTPDialContext,
++			MaxConnsPerHost: 10,
++		},
++		userAgent: "Gopeed/" + base.Version,
++	}
+ 	dnsResolver := &DnsCacheResolver{RefreshTimeout: 5 * time.Minute}
+ 	cfg.TrackerDialContext = dnsResolver.DialContext
+ 	client, err = torrent.NewClient(cfg)
+@@ -91,6 +102,19 @@ func (f *Fetcher) initClient() (err error) {
+ 	return
+ }
+ 
++type btWebTransport struct {
++	http.RoundTripper
++	userAgent string
++}
++
++func (t btWebTransport) RoundTrip(req *http.Request) (*http.Response, error) {
++	if _, specified := req.Header["User-Agent"]; !specified {
++		req = req.Clone(req.Context())
++		req.Header.Set("User-Agent", t.userAgent)
++	}
++	return t.RoundTripper.RoundTrip(req)
++}
++
+ func (f *Fetcher) Resolve(req *base.Request, opts *base.Options) error {
+ 	f.meta.Req = req
+ 	f.meta.Opts = opts
