@@ -46,9 +46,9 @@ import com.yunx.app.ui.SnackbarController
 import com.yunx.app.util.DesktopActions
 
 /**
- * 支持开发页：展示赞赏码与开源仓库入口。
- * Material3 风格：渐变头部 + 卡片展示赞赏码（macOS：Mac 版维护者；Windows：上游安卓版 + 桌面端）
- * + 感谢语 + 开源仓库按钮 + Mac 版下载入口。
+ * 支持开发页：展示开源与致谢信息，以及各仓库入口。
+ * Material3 风格：渐变头部 + 卡片说明开源协议与上游项目
+ * + 感谢语 + 上游安卓版仓库按钮 + 本项目仓库按钮 + Mac 版下载入口。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
