@@ -2,7 +2,6 @@ package com.yunx.app.ui.screens
 
 import com.yunx.app.ui.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.VolunteerActivism
 import androidx.compose.material3.Button
@@ -34,25 +32,17 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yunx.app.ui.SnackbarController
-import com.yunx.app.ui.components.FadeAlertDialog
 import com.yunx.app.util.DesktopActions
 
 /**
@@ -68,15 +58,6 @@ fun SupportScreen(
 ) {
     // 系统返回键 → 返回设置页
     BackHandler { onBack() }
-
-    // 赞赏码按平台区分：macOS 移植版只展示 Mac 版维护者（chnpenn）的赞赏码；
-    // Windows 构建保留上游两位作者（安卓版 CYQawa / 桌面端 tidain）的赞赏码不变
-    val isMac = remember {
-        System.getProperty("os.name")?.contains("mac", ignoreCase = true) == true
-    }
-
-    // 赞赏码放大查看（点击小图弹出大图对话框，方便手机扫码）
-    var zoomedQr by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -143,7 +124,7 @@ fun SupportScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "你的支持，是持续维护与更新的动力",
+                            text = "本项目基于开源社区成果移植，欢迎反馈问题与建议",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
                         )
@@ -151,7 +132,7 @@ fun SupportScreen(
                 }
             }
 
-            // ---------- 捐赠信息卡片 ----------
+            // ---------- 开源与致谢 ----------
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
@@ -167,56 +148,27 @@ fun SupportScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Outlined.Favorite,
+                            imageVector = Icons.Outlined.VolunteerActivism,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "微信扫码捐赠",
+                            text = "开源与致谢",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Medium
                         )
                     }
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // 赞赏码：macOS 只放一张 Mac 版维护者的码；Windows 构建保留上游两张码，点击可放大方便扫码
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        if (isMac) {
-                            SponsorQrItem(
-                                resource = "sponsor_mac_weixin.png",
-                                label = "Mac 版 (chnpenn)",
-                                contentDescription = "Mac 版赞赏码（点击放大）",
-                                onZoom = { zoomedQr = it }
-                            )
-                        } else {
-                            // 安卓版作者赞赏码
-                            SponsorQrItem(
-                                resource = "sponsor_cyqawa_weixin.png",
-                                label = "安卓版 (CYQawa)",
-                                contentDescription = "安卓版赞赏码（点击放大）",
-                                onZoom = { zoomedQr = it }
-                            )
-                            Spacer(modifier = Modifier.width(20.dp))
-                            // 桌面端作者赞赏码
-                            SponsorQrItem(
-                                resource = "sponsor_tidain_weixin.png",
-                                label = "桌面端 (tidain)",
-                                contentDescription = "桌面端赞赏码（点击放大）",
-                                onZoom = { zoomedQr = it }
-                            )
-                        }
-                    }
-
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "点击赞赏码可放大查看，微信扫码赞赏",
+                        text = "全能解析基于开源项目移植而来：Windows 桌面版 tidain/YunX-Desktop、" +
+                            "安卓版 CYQawa/YunX，P2P 下载内核来自 GopeedLab/gopeed。
+" +
+                            "本项目以 GNU AGPL-3.0 协议开源，完整源码与第三方声明见仓库。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 21.sp,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -245,8 +197,8 @@ fun SupportScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = "全能解析完全免费开源，所有功能无需捐赠即可正常使用。" +
-                            "如果你觉得它帮到了你，愿意的话可以扫码表达一下心意，" +
-                            "你的支持会成为持续维护与更新的动力～",
+                            "本项目以 AGPL-3.0 协议开放源码，" +
+                            "欢迎提交问题反馈与改进建议。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         lineHeight = 21.sp
@@ -256,7 +208,7 @@ fun SupportScreen(
 
             // ---------- 感谢语 ----------
             Text(
-                text = "感谢每一位支持者 ❤",
+                text = "感谢开源社区的每一位贡献者 ❤",
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -279,7 +231,7 @@ fun SupportScreen(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("安卓版仓库")
+                Text("上游安卓版仓库")
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -287,8 +239,8 @@ fun SupportScreen(
             // ---------- 项目仓库入口 ----------
             OutlinedButton(
                 onClick = {
-                    DesktopActions.openUrl("https://github.com/chnpenn/YunX-Desktop-For-Mac")
-                    SnackbarController.show("已打开 Mac 版仓库")
+                    DesktopActions.openUrl("https://github.com/Quan912/allinone-parser")
+                    SnackbarController.show("已打开项目仓库")
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -308,7 +260,7 @@ fun SupportScreen(
             // ---------- Mac 版下载入口 ----------
             OutlinedButton(
                 onClick = {
-                    DesktopActions.openUrl("https://github.com/chnpenn/YunX-Desktop-For-Mac/releases")
+                    DesktopActions.openUrl("https://github.com/Quan912/allinone-parser/releases")
                     SnackbarController.show("已打开 Mac 版下载页")
                 },
                 modifier = Modifier
@@ -326,63 +278,4 @@ fun SupportScreen(
         }
     }
 
-    // 赞赏码放大查看弹窗
-    zoomedQr?.let { resName ->
-        FadeAlertDialog(
-            visible = true,
-            onDismissRequest = { zoomedQr = null },
-            title = { Text("赞赏码") },
-            text = {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(360.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest
-                ) {
-                    androidx.compose.foundation.Image(
-                        painter = painterResource(resName),
-                        contentDescription = "赞赏码大图",
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Fit
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { zoomedQr = null }) { Text("关闭") }
-            }
-        )
-    }
-}
-
-/** 单张赞赏码：140dp 小图 + 标签，点击通过 [onZoom] 复用支持页的放大弹窗（zoomedQr）机制 */
-@Composable
-private fun SponsorQrItem(
-    resource: String,
-    label: String,
-    contentDescription: String,
-    onZoom: (String) -> Unit
-) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Surface(
-            modifier = Modifier
-                .size(140.dp)
-                .clickable { onZoom(resource) },
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHighest
-        ) {
-            androidx.compose.foundation.Image(
-                painter = painterResource(resource),
-                contentDescription = contentDescription,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit
-            )
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
 }
