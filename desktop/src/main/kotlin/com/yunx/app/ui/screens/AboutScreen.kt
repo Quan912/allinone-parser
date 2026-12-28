@@ -67,7 +67,7 @@ private val QQ_GROUP: String by lazy {
 }
 
 /**
- * 关于云析页：应用介绍、支持平台、功能特性、技术栈与免责声明。
+ * 关于全能解析页：应用介绍、支持平台、功能特性、技术栈与免责声明。
  * Material3 风格：卡片分区 + 主题色 + 动态色适配。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,7 +85,7 @@ fun AboutScreen(
         modifier = modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = { Text("关于云析", style = MaterialTheme.typography.titleLarge) },
+                title = { Text("关于全能解析", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -112,8 +112,8 @@ fun AboutScreen(
             InfoCard(
                 icon = Icons.Outlined.Cloud,
                 title = "应用简介",
-                description = "本项目是基于 tidain/YunX-Desktop（Windows 桌面版，源于安卓版云析）的 macOS 移植版，" +
-                    "我们作为 Mac 版贡献者维护。"
+                description = "本项目基于开源项目 tidain/YunX-Desktop（Windows 桌面版，源于安卓版 CYQawa/YunX）的 macOS 移植版，" +
+                    "由 Quan912 维护 macOS 适配、图标与打包。"
             )
 
             // ---------- 支持平台 ----------
@@ -150,7 +150,7 @@ fun AboutScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "云析 v$versionName · Made with ❤ and GPT&Claude",
+                text = "全能解析 v$versionName · Made with ❤ and GPT&Claude",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.outline,
                 modifier = Modifier
@@ -173,12 +173,12 @@ private fun AppHeader(versionName: String) {
     ) {
         Image(
             painter = painterResource("icon.png"),
-            contentDescription = "云析图标",
+            contentDescription = "全能解析图标",
             modifier = Modifier.size(88.dp)
         )
         Spacer(modifier = Modifier.height(14.dp))
         Text(
-            text = "云析 Mac 版",
+            text = "全能解析 Mac 版",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.SemiBold
         )
@@ -601,7 +601,7 @@ private fun GitHubCard() {
 private fun DesktopRepoCard() {
     Card(
         onClick = {
-            DesktopActions.openUrl("https://github.com/chnpenn/YunX-Desktop-For-Mac")
+            DesktopActions.openUrl("https://github.com/Quan912/allinone-parser")
         },
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -632,12 +632,12 @@ private fun DesktopRepoCard() {
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "PC 版仓库",
+                    text = "项目仓库",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "github.com/chnpenn/YunX-Desktop-For-Mac",
+                    text = "github.com/Quan912/allinone-parser",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -72,7 +72,7 @@ private const val THREAD_CONFIRM_THRESHOLD = 32
 private val THREAD_PRESETS = listOf(4, 8, 16, 32, 64, 128, 256, 512)
 
 /**
- * 主程序侧注册的「交给云析下载」处理器。
+ * 主程序侧注册的「交给全能解析下载」处理器。
  *
  * 弹窗是**独立顶层窗口**（不在主窗口的组合树里），拿不到 MainScreen 中 remember 出来的
  * DownloadManager / coroutineScope，因此由 MainScreen 在挂载时把回调注册进来。
@@ -89,7 +89,7 @@ object BrowserHookController {
  *
  * 与 [FadeAlertDialog]（窗口内覆盖层）不同：覆盖层绘制在主窗口图层里，弹出时必然连带
  * 主窗口一起露出来，主窗口被最小化到托盘时更是完全弹不出来。劫持场景下用户正在浏览器里
- * 操作、云析可能已在后台/托盘，所以这里改用独立顶层 Window——只弹自己的小窗，不打扰主界面。
+ * 操作、全能解析可能已在后台/托盘，所以这里改用独立顶层 Window——只弹自己的小窗，不打扰主界面。
  *
  * 挂载于 `application { }` 内，与主窗口平级，保证主窗口隐藏时也能弹出。
  */
@@ -100,7 +100,7 @@ fun BrowserHookDialogWindow() {
 
     Window(
         onCloseRequest = { BrowserBridge.cancel(req) },
-        title = "云析下载助手",
+        title = "全能解析下载助手",
         undecorated = true,
         resizable = false,
         alwaysOnTop = true,
@@ -390,7 +390,7 @@ private fun DialogHeader(onCancel: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "云析下载助手",
+                text = "全能解析下载助手",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium
             )

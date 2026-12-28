@@ -1,4 +1,4 @@
-# 云析 macOS 本机构建
+# 全能解析 macOS 本机构建
 
 此版本面向 Apple Silicon（arm64）。应用包内包含 Java 21 运行时，可在访达中双击启动。
 
@@ -19,4 +19,4 @@ export JAVA_HOME="$(cat .yunx-runtime-path)"
 ./gradlew :desktop:test :desktop:verifyPackagedRuntime
 ```
 
-构建完成后，应用位于 `desktop/build/compose/binaries/main/app/YunX-Desktop.app`。可在访达中双击打开，或复制到「应用程序」。此本地构建未经过 Apple 公证。
+构建完成后，应用位于 `desktop/build/compose/binaries/main/app/AllInOneParser.app`。可在访达中双击打开，或复制到「应用程序」。此本地构建未经过 Apple 公证。

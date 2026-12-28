@@ -2,7 +2,7 @@
 
 客户端从本仓库 **mac-port 分支**读取 `announcements/announcements.json`：
 
-https://raw.githubusercontent.com/chnpenn/YunX-Desktop-For-Mac/mac-port/announcements/announcements.json
+https://raw.githubusercontent.com/Quan912/allinone-parser/main/announcements/announcements.json
 
 提交并推送文件后，客户端下次启动读取；无需重新构建应用或发布 Release。
 GitHub Raw/CDN 可能有短暂缓存，文件推送后不保证所有地区立即生效。

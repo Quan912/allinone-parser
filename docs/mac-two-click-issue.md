@@ -16,7 +16,7 @@
 - **技术栈**：Kotlin + Compose Multiplatform **1.7.3**（Desktop/JVM），Gradle 8.13，jvmToolchain 17（实际运行 JDK 21）
 - **打包**：jpackage 打 `.app` → `.dmg`，**未签名**（ad-hoc）
 - **关键依赖**：JCEF 132.3.1（内嵌 Chromium，mac 上为 **windowed** 模式，非 OSR）、JavaFX 17.0.13、SQLite JDBC、JNA 5.14
-- **主窗口**：Compose 的 `ComposeWindow`（继承 JFrame），标题「云析 YunX-Desktop」
+- **主窗口**：Compose 的 `ComposeWindow`（继承 JFrame），标题「全能解析 AllInOneParser」
 - **仓库**：`/Volumes/ZhiTai-iPlus7100/my-git/YunX-Desktop-For-Mac`（分支 `mac-port`，最新提交 `4450680`）
 - **运行日志**：`~/.yunx-desktop/files/yunx-desktop.log`（诊断标签 `YunX-ClickDiag`、`YunX-Focus`）
 - **上游**：Windows 版（tidain/YunX-Desktop），该问题为 mac 移植后新增
@@ -62,10 +62,10 @@
 **日志实锤（摘自 `YunX-ClickDiag`）**：
 
 ```
-14:11:21.770  WINDOW_ACTIVATED 云析 YunX-Desktop     ← open -a 激活成功
-14:11:21.771  WINDOW_GAINED_FOCUS 云析 YunX-Desktop
-14:11:34.391  WINDOW_LOST_FOCUS 云析 YunX-Desktop     ← 焦点被别的应用抢走
-14:11:34.393  WINDOW_DEACTIVATED 云析 YunX-Desktop
+14:11:21.770  WINDOW_ACTIVATED 全能解析 AllInOneParser     ← open -a 激活成功
+14:11:21.771  WINDOW_GAINED_FOCUS 全能解析 AllInOneParser
+14:11:34.391  WINDOW_LOST_FOCUS 全能解析 AllInOneParser     ← 焦点被别的应用抢走
+14:11:34.393  WINDOW_DEACTIVATED 全能解析 AllInOneParser
 14:11:43.044  AWT press@1256,687  winFocused=false    ← 合成点击落点在窗口外（自动化坐标误差）
 14:11:43.076  ⋮ onClick 触发 platform=夸克网盘        ← 但 onClick 仍然执行了
 14:13:03.792  AWT press@1089,360  winFocused=false    ← 落点正确的一次点击

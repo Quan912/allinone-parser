@@ -24,7 +24,7 @@
 应用包内有多层二进制，**必须全部签名**，且顺序从内到外：
 
 ```bash
-APP=/Applications/YunX-Desktop.app
+APP=/Applications/AllInOneParser.app
 IDENTITY="Developer ID Application: Your Name (TEAM_ID)"
 
 # 1. JCEF 各 Helper 子应用（最内层）
@@ -33,7 +33,7 @@ find "$APP/Contents/app" -name "*.app" -o -path "*jcef-bundle*" -name "*.app" | 
 done
 
 # 2. 主可执行文件
-codesign --force --options runtime --sign "$IDENTITY" "$APP/Contents/MacOS/YunX-Desktop"
+codesign --force --options runtime --sign "$IDENTITY" "$APP/Contents/MacOS/AllInOneParser"
 
 # 3. 外层（--deep 兜底覆盖剩余嵌套，Apple 已不推荐 deep 但作为收尾校验有用）
 codesign --force --options runtime --deep --sign "$IDENTITY" "$APP"
@@ -51,10 +51,10 @@ codesign --force --options runtime --deep --sign "$IDENTITY" "$APP"
 
 ```bash
 # 1. 打 zip 交公证（不是直接交 dmg）
-ditto -c -k --keepParent "$APP" YunX-Desktop-mac.zip
+ditto -c -k --keepParent "$APP" AllInOneParser-mac.zip
 
 # 2. 提交公证（App Store Connect API 密钥或 Apple ID 均可）
-xcrun notarytool submit YunX-Desktop-mac.zip \
+xcrun notarytool submit AllInOneParser-mac.zip \
   --apple-id "your@email" --team-id "TEAM_ID" --password "app-specific-password" \
   --wait
 
@@ -62,7 +62,7 @@ xcrun notarytool submit YunX-Desktop-mac.zip \
 xcrun stapler staple "$APP"
 
 # 4. 重新打 DMG（staple 后再打包，票据随包分发）
-hdiutil create -volname "YunX-Desktop" -srcfolder "$APP" -ov -format UDZO YunX-Desktop-1.3.3.dmg
+hdiutil create -volname "AllInOneParser" -srcfolder "$APP" -ov -format UDZO AllInOneParser-1.3.3.dmg
 
 # 5. 校验
 spctl -a -t exec -vv "$APP"
@@ -78,7 +78,7 @@ spctl -a -t exec -vv "$APP"
 tasks.register("signMacApp") {
     doLast {
         val identity = System.getenv("MAC_CODESIGN_IDENTITY") ?: return@doLast
-        val app = layout.buildDirectory.file("compose/binaries/main/app/YunX-Desktop.app").get().asFile
+        val app = layout.buildDirectory.file("compose/binaries/main/app/AllInOneParser.app").get().asFile
         exec { commandLine("find", app.absolutePath, "-name", "*.app") }  // 逐层签
         exec { commandLine("codesign", "--force", "--options", "runtime", "--deep", "--sign", identity, app.absolutePath) }
     }

@@ -41,7 +41,7 @@ Windows 的 `pr-portable.yml` 与 `jdk-setup.ps1` 同样统一到 JDK 21。
 （两者的底层缺陷根因均未证明）。
 macOS 的 `run` 与 jpackage 启动参数现统一注入 `-Dsun.java2d.metal=false`；
 `verifyPackagedRuntime` 除检查内嵌 Java 21 外，还读取实际
-`.app/Contents/app/YunX-Desktop.cfg`，要求 `java-options` 中恰有一条
+`.app/Contents/app/AllInOneParser.cfg`，要求 `java-options` 中恰有一条
 `-Dsun.java2d.metal=false`，且没有 `-Dsun.java2d.metal=true` / `-Dsun.java2d.opengl` 冲突项。
 
 该参数不是“已修复”的证明：JDK 21 `sun.java2d.MacOSFlags` 在 `metal=false` 时先选 OpenGL/CGL，
@@ -66,13 +66,13 @@ Skiko 使用独立的 `skiko.renderApi`，本次没有关闭 Skiko/Chromium GPU�
 ## 命令
 
 ```powershell
-git clone https://github.com/tidain/YunX-Desktop.git
-cd YunX-Desktop
+git clone https://github.com/Quan912/allinone-parser.git
+cd allinone-parser
 
 .\run.ps1 run        # 编译并启动（开发，含 darkmode.dll）
 .\run.ps1 build      # 仅编译 Kotlin（不需要 C++ 编译器）
-.\run.ps1 package    # 免安装便携版 → release\YunX-Desktop\
-.\run.ps1 installer  # 单文件安装程序 → release\YunX-Desktop-setup-*.exe
+.\run.ps1 package    # 免安装便携版 → release\AllInOneParser\
+.\run.ps1 installer  # 单文件安装程序 → release\AllInOneParser-setup-*.exe
 ```
 
 也可双击 `run.bat`（走同一入口）。中文向导语言包随仓库分发（`installer\ChineseSimplified.isl`）。
@@ -90,7 +90,7 @@ Beta=0           ← 第二行：Beta=1 预览版 / Beta=0 正式版（缺省 = 
 第二行写 `Beta=1` 时，构建出的 `APP_IS_PREVIEW = true`，关于页版本号旁会显示**黄色 Beta 标记**。
 打包脚本只取第一行作为版本号，第二行不参与文件名 / jpackage 版本。
 
-启动器 exe 的版本资源（公司 `tidain`、版权 `Copyright (C) 2026 tidain`）也在打包时由该版本号生成。
+启动器 exe 的版本资源（公司 `Quan912`、版权 `Copyright (C) 2026 tidain, chnpenn, Quan912`）也在打包时由该版本号生成。
 
 ### 发布说明里的强制更新字段
 
@@ -110,8 +110,8 @@ Beta=0           ← 第二行：Beta=1 预览版 / Beta=0 正式版（缺省 = 
 
 | 产物 | 位置 | 说明 |
 | --- | --- | --- |
-| 便携版 | `release\YunX-Desktop\` | 整个文件夹拷走即用，双击 `YunX-Desktop.exe` 运行，无需安装 |
-| 安装程序 | `release\YunX-Desktop-setup-<版本>.exe` | 每用户安装到 `%LOCALAPPDATA%\Programs\YunX-Desktop`，无需管理员权限；创建开始菜单 / 桌面快捷方式「云析」，可卸载 |
+| 便携版 | `release\AllInOneParser\` | 整个文件夹拷走即用，双击 `AllInOneParser.exe` 运行，无需安装 |
+| 安装程序 | `release\AllInOneParser-setup-<版本>.exe` | 每用户安装到 `%LOCALAPPDATA%\Programs\AllInOneParser`，无需管理员权限；创建开始菜单 / 桌面快捷方式「全能解析」，可卸载 |
 
 打包脚本会自动结束正在运行的程序实例，并在输出目录被占用时重试删除。
 
@@ -186,7 +186,7 @@ Get-ChildItem desktop\src\main\kotlin -Recurse -Filter *.kt | ForEach-Object {
 | --- | --- |
 | `desktop/` | 应用本体（Kotlin + Compose Multiplatform） |
 | `desktop/native/` | 原生桥接层源码（`darkmode.cpp` → `darkmode.dll`） |
-| `launcher/` | 自研启动器（C# 编译为无控制台窗口的 exe；固定读取 `app\YunX-Desktop.cfg`，改 exe 名或放在中文路径下都不会失效，同时负责启动闪屏与主窗口交叉淡入） |
+| `launcher/` | 自研启动器（C# 编译为无控制台窗口的 exe；固定读取 `app\AllInOneParser.cfg`，改 exe 名或放在中文路径下都不会失效，同时负责启动闪屏与主窗口交叉淡入） |
 | `installer/` | Inno Setup 脚本与中文语言包 |
 | `docs/` | 文档（见 [README](../README.md#文档)） |
 

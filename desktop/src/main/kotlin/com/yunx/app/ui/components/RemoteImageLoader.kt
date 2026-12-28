@@ -118,7 +118,7 @@ object RemoteImageLoader {
                     val req = Request.Builder()
                         .url(candidate)
                         // 先铺默认 UA，再用调用方给的头覆盖（视频图集需要 Referer/UA/Cookie）
-                        .header("User-Agent", "YunX-Desktop")
+                        .header("User-Agent", "AllInOneParser")
                         .apply { headers.forEach { (k, v) -> header(k, v) } }
                         .build()
                     client.newCall(req).execute().use { resp ->

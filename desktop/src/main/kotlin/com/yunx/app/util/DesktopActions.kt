@@ -194,12 +194,12 @@ object DesktopActions {
         }.getOrDefault(false)
     }
 
-    /** 便携版/安装版的启动器 exe：优先 jpackage 注入的路径，否则取工作目录下的 YunX-Desktop.exe */
+    /** 便携版/安装版的启动器 exe：优先 jpackage 注入的路径，否则取工作目录下的 AllInOneParser.exe */
     private fun launcherExe(): File? {
         System.getProperty("jpackage.app-path")?.let { p ->
             File(p).takeIf { it.isFile }?.let { return it }
         }
-        return File(File(System.getProperty("user.dir") ?: "."), "YunX-Desktop.exe").takeIf { it.isFile }
+        return File(File(System.getProperty("user.dir") ?: "."), "AllInOneParser.exe").takeIf { it.isFile }
     }
 
     /** 用系统默认浏览器打开链接 */

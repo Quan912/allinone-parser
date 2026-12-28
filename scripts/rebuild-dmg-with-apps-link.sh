@@ -55,8 +55,8 @@ trap 'exit 143' TERM
 mkdir "$MOUNT" "$STAGE"
 hdiutil attach "$APP_DMG" -nobrowse -readonly -mountpoint "$MOUNT" >/dev/null
 MOUNTED=true
-[[ -d "$MOUNT/YunX-Desktop.app" ]] || { echo "DMG is missing YunX-Desktop.app" >&2; exit 1; }
-ditto "$MOUNT/YunX-Desktop.app" "$STAGE/YunX-Desktop.app"
+[[ -d "$MOUNT/AllInOneParser.app" ]] || { echo "DMG is missing AllInOneParser.app" >&2; exit 1; }
+ditto "$MOUNT/AllInOneParser.app" "$STAGE/AllInOneParser.app"
 hdiutil detach "$MOUNT" -quiet
 MOUNTED=false
 
@@ -65,15 +65,15 @@ if command -v create-dmg >/dev/null; then
     # create-dmg creates Applications itself. Pre-creating that link makes its ln
     # fail before Finder can save the layout. Preserve diagnostics on any failure.
     if create-dmg \
-        --volname "YunX-Desktop" \
+        --volname "AllInOneParser" \
         --background "$BACKGROUND" \
         --window-pos 200 120 \
         --window-size 640 420 \
         --icon-size 128 \
         --text-size 14 \
-        --icon "YunX-Desktop.app" 160 200 \
+        --icon "AllInOneParser.app" 160 200 \
         --app-drop-link 480 200 \
-        --hide-extension "YunX-Desktop.app" \
+        --hide-extension "AllInOneParser.app" \
         "$TMP_DMG" "$STAGE"; then
         STYLED=true
     fi
@@ -87,7 +87,7 @@ if [[ "$STYLED" != true ]]; then
     echo "WARNING: falling back to default-layout DMG (no background/icon styling)" >&2
     # Fallback layout must still be installable: add the Applications link ourselves.
     ln -s /Applications "$STAGE/Applications"
-    hdiutil create -volname "YunX-Desktop" -srcfolder "$STAGE" -ov -format UDZO "$TMP_DMG" >/dev/null
+    hdiutil create -volname "AllInOneParser" -srcfolder "$STAGE" -ov -format UDZO "$TMP_DMG" >/dev/null
 fi
 
 # Validate the compressed result before replacing the source. A missing Finder
@@ -96,7 +96,7 @@ hdiutil verify "$TMP_DMG" >/dev/null
 hdiutil attach "$TMP_DMG" -nobrowse -readonly -mountpoint "$MOUNT" >/dev/null
 MOUNTED=true
 if [[ "$STYLED" == true ]]; then
-    [[ -d "$MOUNT/YunX-Desktop.app" && -L "$MOUNT/Applications" &&
+    [[ -d "$MOUNT/AllInOneParser.app" && -L "$MOUNT/Applications" &&
        "$(readlink "$MOUNT/Applications")" == /Applications &&
        -s "$MOUNT/.DS_Store" && -s "$MOUNT/.background/dmg-background.png" ]] || {
         echo "DMG validation failed: app, Applications link, Finder layout or background missing" >&2
@@ -105,7 +105,7 @@ if [[ "$STYLED" == true ]]; then
     MAGIC=$(dd if="$MOUNT/.DS_Store" bs=1 skip=4 count=4 2>/dev/null)
     [[ "$MAGIC" == Bud1 ]] || { echo "Invalid Finder layout store" >&2; exit 1; }
 else
-    [[ -d "$MOUNT/YunX-Desktop.app" && -L "$MOUNT/Applications" ]] || {
+    [[ -d "$MOUNT/AllInOneParser.app" && -L "$MOUNT/Applications" ]] || {
         echo "Fallback DMG validation failed: app or Applications link missing" >&2
         exit 1
     }

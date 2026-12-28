@@ -51,7 +51,7 @@ jobs:
         id: meta
         run: |
           VERSION=$(head -1 version.txt | tr -d '[:space:]')
-          DMG="desktop/build/compose/binaries/main/dmg/YunX-Desktop-${VERSION}.dmg"
+          DMG="desktop/build/compose/binaries/main/dmg/AllInOneParser-${VERSION}.dmg"
           if [ ! -f "$DMG" ]; then
             echo "DMG not found: $DMG"; exit 1
           fi
@@ -64,7 +64,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: 云析 YunX-Desktop ${{ steps.meta.outputs.tag }} · macOS 移植版
+          name: 全能解析 AllInOneParser ${{ steps.meta.outputs.tag }} · macOS 移植版
           draft: false
           prerelease: ${{ contains(steps.meta.outputs.tag, '-beta') || contains(steps.meta.outputs.tag, '-rc') }}
           generate_release_notes: true

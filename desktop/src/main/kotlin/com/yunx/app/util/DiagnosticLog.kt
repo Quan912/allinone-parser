@@ -18,7 +18,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * 诊断日志（设置 → 关于云析 → 长按 → 开发调试 → 诊断模式）。
+ * 诊断日志（设置 → 关于全能解析 → 长按 → 开发调试 → 诊断模式）。
  *
  * 与 [LogExporter] 的区别：那边导的是**运行日志文件**（`Log` 写的单文件、混在一起、无模块区分），
  * 这边是**按模块分文件**写的详细日志，落在数据目录里、跨重启保留，专门用来复现疑难问题。
@@ -309,7 +309,7 @@ object DiagnosticLog {
             runCatching { File(System.getProperty("user.dir").orEmpty()) }.getOrNull()?.let(::add)
             runCatching { AppContext.appRootDir }.getOrNull()?.let(::add)
             // 启动器把 -XX:ErrorFile 指向这里（便携版解压在只读位置时工作目录写不进去）
-            runCatching { File(localAppData(), "YunX-Desktop") }.getOrNull()?.let(::add)
+            runCatching { File(localAppData(), "AllInOneParser") }.getOrNull()?.let(::add)
         }.distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
         val found = searchDirs.flatMap { dir ->
             dir.listFiles()?.filter { it.isFile && it.name.isJvmCrashFile() }.orEmpty()

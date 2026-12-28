@@ -1,4 +1,4 @@
-# YunX-Desktop toast progress renderer (ASCII only; display text arrives via stdin UTF-8)
+# AllInOneParser toast progress renderer (ASCII only; display text arrives via stdin UTF-8)
 #
 # stdin protocol (UTF-8, one command per line, pipe-separated):
 #   prog|<line1>|<pct 0-99>|<line2>|<value string>|<status label>   show/update progress toast

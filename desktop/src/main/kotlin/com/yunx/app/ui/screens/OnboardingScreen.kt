@@ -288,7 +288,7 @@ private fun WelcomePage() {
         // 应用图标：圆角 + 投影，形成"浮在 blob 上"的观感
         Image(
             painter = painterResource("icon.png"),
-            contentDescription = "云析图标",
+            contentDescription = "全能解析图标",
             modifier = Modifier
                 .size(120.dp)
                 .shadow(elevation = 10.dp, shape = RoundedCornerShape(28.dp))
@@ -296,7 +296,7 @@ private fun WelcomePage() {
 
         Spacer(modifier = Modifier.height(26.dp))
         Text(
-            text = "云析 Mac 版",
+            text = "全能解析 Mac 版",
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface
@@ -361,7 +361,7 @@ private fun FactChip(text: String) {
 private fun GitHubCard() {
     Card(
         onClick = {
-            DesktopActions.openUrl("https://github.com/chnpenn/YunX-Desktop-For-Mac")
+            DesktopActions.openUrl("https://github.com/Quan912/allinone-parser")
         },
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -396,7 +396,7 @@ private fun GitHubCard() {
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "github.com/chnpenn/YunX-Desktop-For-Mac",
+                    text = "github.com/Quan912/allinone-parser",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -616,7 +616,7 @@ private fun TermsPage() {
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "云析是开源工具，以下是使用条款与免责说明",
+            text = "全能解析是开源工具，以下是使用条款与免责说明",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -648,7 +648,7 @@ private fun TermsPage() {
             icon = Icons.Outlined.Code,
             title = "开源协议",
             paragraphs = listOf(
-                "本项目基于 GNU AGPL-3.0 协议开源，源码公开于 github.com/chnpenn/YunX-Desktop-For-Mac。"
+                "本项目基于 GNU AGPL-3.0 协议开源，源码公开于 github.com/Quan912/allinone-parser。"
             )
         )
 

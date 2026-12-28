@@ -90,7 +90,7 @@ object JcefNativesInstaller {
     /**
      * 找到随包分发的压缩包。发布包里它就在 `app\` 下：
      * - 启动器已把 `app\` 设为 java.library.path 首项；
-     * - 兜底再用 `jpackage.app-path`（指向 `<根>\YunX-Desktop.exe`）/ 工作目录推算。
+     * - 兜底再用 `jpackage.app-path`（指向 `<根>\AllInOneParser.exe`）/ 工作目录推算。
      */
     private fun findArchive(): File? {
         val candidates = LinkedHashSet<File>()

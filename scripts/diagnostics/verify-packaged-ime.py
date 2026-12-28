@@ -21,16 +21,16 @@ with tempfile.TemporaryDirectory(prefix="yunx-ime-check-") as temp:
     contents = root / "Probe.app/Contents"
     (contents / "MacOS").mkdir(parents=True)
     (contents / "app").mkdir()
-    shutil.copy2(app / "Contents/MacOS/YunX-Desktop", contents / "MacOS/YunX-Desktop")
+    shutil.copy2(app / "Contents/MacOS/AllInOneParser", contents / "MacOS/AllInOneParser")
     shutil.copy2(app / "Contents/Info.plist", contents / "Info.plist")
     for library in (app / "Contents/app").glob("*.dylib"):
         shutil.copy2(library, contents / "app" / library.name)
     (contents / "runtime").symlink_to(app / "Contents/runtime", target_is_directory=True)
-    (contents / "app/YunX-Desktop.cfg").write_text(
+    (contents / "app/AllInOneParser.cfg").write_text(
         "[Application]\n"
         f"app.classpath={classes}\n"
         "app.mainclass=InactiveInputMethodProbe\n"
         "[JavaOptions]\n"
         "java-options=--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED\n"
     )
-    subprocess.run([str(contents / "MacOS/YunX-Desktop")], check=True, timeout=30)
+    subprocess.run([str(contents / "MacOS/AllInOneParser")], check=True, timeout=30)

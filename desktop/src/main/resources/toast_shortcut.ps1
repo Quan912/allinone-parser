@@ -1,4 +1,4 @@
-# YunX-Desktop Start Menu shortcut manager (ASCII only) -- on-demand, never automatic.
+# AllInOneParser Start Menu shortcut manager (ASCII only) -- on-demand, never automatic.
 #
 # Windows only raises a toast from an unpackaged desktop app when a Start Menu shortcut carrying
 # the AppUserModelID exists; without it Show() throws nothing yet the toast is silently dropped.
@@ -75,7 +75,7 @@ if (-not (Test-Path $lnk)) {
     $s.TargetPath = $Launcher
     $s.WorkingDirectory = (Split-Path $Launcher -Parent)
     if (-not [string]::IsNullOrEmpty($Icon)) { $s.IconLocation = $Icon }
-    $s.Description = 'YunX-Desktop'
+    $s.Description = 'AllInOneParser'
     $s.Save()
     $created = $true
 }

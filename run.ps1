@@ -1,9 +1,9 @@
-﻿# YunX-Desktop 构建/运行脚本
+﻿# AllInOneParser 构建/运行脚本
 # 用法: .\run.ps1 [run|build|package|installer]
 #   run       编译并启动桌面应用
 #   build     仅编译
-#   package   调用 portable-package.ps1 生成免安装包 (release\YunX-Desktop\)
-#   installer 调用 installer-package.ps1 生成安装程序 (release\YunX-Desktop-setup-*.exe)
+#   package   调用 portable-package.ps1 生成免安装包 (release\AllInOneParser\)
+#   installer 调用 installer-package.ps1 生成安装程序 (release\AllInOneParser-setup-*.exe)
 
 param(
     [Parameter(Position=0)]
@@ -49,7 +49,7 @@ Write-Host ""
 switch ($Command) {
     "run" {
         Build-Picker
-        Write-Host ">>> Compiling and launching YunX-Desktop app..." -ForegroundColor Cyan
+        Write-Host ">>> Compiling and launching AllInOneParser app..." -ForegroundColor Cyan
         Invoke-Gradle ":desktop:run" "--console=plain"
     }
     "build" {

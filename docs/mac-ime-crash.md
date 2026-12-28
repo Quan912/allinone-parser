@@ -71,7 +71,7 @@ setup 脚本只写项目 `.gradle/yunx-runtime`，不改系统 Java 或已安装
 
 ```bash
 python3 scripts/diagnostics/verify-packaged-ime.py \
-  /Applications/YunX-Desktop.app "$YUNX_RUNTIME_JAVA_HOME"
+  /Applications/AllInOneParser.app "$YUNX_RUNTIME_JAVA_HOME"
 ```
 
 它仅创建临时启动器和配置，以符号链接只读使用目标 runtime，不加载应用主入口或账号数据。

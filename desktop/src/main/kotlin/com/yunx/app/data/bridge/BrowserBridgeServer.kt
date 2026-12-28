@@ -13,11 +13,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 浏览器插件 ↔ 云析 的本地回环 HTTP 桥（IDM 同款思路，无需 native messaging 注册表）。
+ * 浏览器插件 ↔ 全能解析 的本地回环 HTTP 桥（IDM 同款思路，无需 native messaging 注册表）。
  *
  * 扩展在 `127.0.0.1` 上按端口区间逐个 `/ping` 探测，命中后拿到本次进程的随机 token；
  * 之后每次劫持下载都 POST `/hook`（带 token），服务端把请求挂起进 [BrowserBridge] 等用户在弹窗里决定，
- * 决定后把结果原路返回，扩展据此「交给云析下载」或「归还浏览器下载」。
+ * 决定后把结果原路返回，扩展据此「交给全能解析下载」或「归还浏览器下载」。
  *
  * 安全：只监听回环地址；`/ping` 的 CORS 只放行 `chrome-extension://` / `moz-extension://` 来源，
  * 网页脚本读不到响应体（且自定义头 token 会触发 preflight），因此网页无法伪造劫持请求。

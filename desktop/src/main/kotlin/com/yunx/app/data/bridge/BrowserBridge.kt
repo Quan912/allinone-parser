@@ -8,14 +8,14 @@ import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 浏览器插件 ↔ 云析 的「下载劫持」桥接模型。
+ * 浏览器插件 ↔ 全能解析 的「下载劫持」桥接模型。
  *
  * 浏览器扩展（MV3）嗅探到下载后，通过本地回环 HTTP（见 [BrowserBridgeServer]）把请求 POST 到 /hook，
  * 这里把请求挂起进 [pending] 队列，由 UI 层弹出询问窗（保存目录 + 线程数）；
  * 用户在弹窗里做出决定后，[HookRequest.deferred] 被完成，服务端把决定返回给扩展。
  *
  * 三种决定（与扩展约定）：
- * - [HookDecision.Accept]：交给云析下载（扩展取消浏览器下载，并 erase 掉那条记录）；
+ * - [HookDecision.Accept]：交给全能解析下载（扩展取消浏览器下载，并 erase 掉那条记录）；
  * - [HookDecision.Cancel]：用户放弃这次下载（扩展同样取消 + erase，不重新下载）；
  * - [HookDecision.ReturnToBrowser]：归还浏览器下载（扩展用 chrome.downloads.download 重新发起，
  *   并对该根域名写入 5 分钟冷却，冷却期内不再劫持该域名及以下子域名的下载）。
@@ -48,7 +48,7 @@ object BrowserBridge {
 
     /** 用户在弹窗里做出的决定 */
     sealed interface HookDecision {
-        /** 交给云析下载：[saveDir] 为空串 = 跟随全局保存目录；[threads] 为本任务线程数 */
+        /** 交给全能解析下载：[saveDir] 为空串 = 跟随全局保存目录；[threads] 为本任务线程数 */
         data class Accept(val saveDir: String, val threads: Int) : HookDecision
 
         /** 放弃本次下载（扩展取消并 erase，不重新下载） */
@@ -59,10 +59,10 @@ object BrowserBridge {
     }
 
     /**
-     * 扩展「B 站专属页」提交的一次解析下载请求（不是劫持，是扩展主动交给云析）。
+     * 扩展「B 站专属页」提交的一次解析下载请求（不是劫持，是扩展主动交给全能解析）。
      *
      * 与劫持不同：这里**不需要用户确认**（清晰度与下载方式已在插件页选好），
-     * 云析收到后静默解析 BVID 并按 [mode] 直接入队。
+     * 全能解析收到后静默解析 BVID 并按 [mode] 直接入队。
      */
     data class BiliRequest(
         /** 视频 BVID（如 `BV1xx411c7mD`） */
@@ -88,13 +88,13 @@ object BrowserBridge {
      * 扩展「其他视频平台」提交的一次解析下载请求（抖音 / 微博 / AcFun …）。
      *
      * 与 [BiliRequest] 同属「主动静默提交」：插件读不到这些平台的清晰度档位，
-     * 只有把页面链接交给云析，由云析侧的 [com.yunx.app.data.parser.VideoLinkParser] 识别并展开短链，
+     * 只有把页面链接交给全能解析，由全能解析侧的 [com.yunx.app.data.parser.VideoLinkParser] 识别并展开短链，
      * 再按平台可用的最高清晰度解析入队。
      */
     data class VideoRequest(
         /** 平台标识：douyin / weibo / acfun …（日志与提示用） */
         val platform: String,
-        /** 视频页面链接（含短链，云析侧会展开） */
+        /** 视频页面链接（含短链，全能解析侧会展开） */
         val url: String,
         /** 视频标题（日志用） */
         val title: String,

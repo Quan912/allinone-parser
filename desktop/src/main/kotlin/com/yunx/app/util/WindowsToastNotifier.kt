@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * Windows 通知中心下载进度（toast 进度条）：
  * - 常驻 PowerShell 子进程持有 WinRT ToastNotificationManager，Kotlin 通过 stdin 逐行喂进度；
- * - AUMID 注册在 HKCU\Software\Classes\AppUserModelId\YunX.Desktop（通知显示「云析」与应用图标）；
+ * - AUMID 注册在 HKCU\Software\Classes\AppUserModelId\YunX.Desktop（通知显示「全能解析」与应用图标）；
  * - 同 tag/group 重发会原地替换 Action Center 里的既有 toast（进度条原地刷新，不刷屏）。
  * 非 Windows 平台全部 no-op。
  */
@@ -151,7 +151,7 @@ object WindowsToastNotifier {
         val completed = lastTotalSum > 0 && lastDoneSum >= lastTotalSum
         lastDoneSum = 0; lastTotalSum = 0
         if (completed) {
-            sendLine("done|${esc("云析 · 下载完成")}|${esc("全部任务已下载完毕")}")
+            sendLine("done|${esc("全能解析 · 下载完成")}|${esc("全部任务已下载完毕")}")
             closeQuietly()
         } else {
             sendLine("exit")
@@ -176,12 +176,12 @@ object WindowsToastNotifier {
         proc = null
     }
 
-    /** 通知显示名「云析」+ 图标（存在 exe 旁的 ico 时） */
+    /** 通知显示名「全能解析」+ 图标（存在 exe 旁的 ico 时） */
     private fun registerAumid() {
         try {
             val key = "Software\\Classes\\AppUserModelId\\$AUMID"
             Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, key)
-            Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, key, "DisplayName", "云析")
+            Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, key, "DisplayName", "全能解析")
             iconFile()?.toURI()?.toString()?.let {
                 Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, key, "IconUri", it)
             }
@@ -197,16 +197,16 @@ object WindowsToastNotifier {
             javaBin,                        // 开发运行（java.exe 与 ico 同级）
             javaBin.parentFile,             // runtime\
             javaBin.parentFile?.parentFile  // 程序根目录（便携版 / 安装版）
-        ).map { File(it, "YunX-Desktop.ico") }.firstOrNull { it.isFile }
+        ).map { File(it, "AllInOneParser.ico") }.firstOrNull { it.isFile }
     }
 
     /**
-     * 便携版/安装版的启动器 exe（程序根目录下的 YunX-Desktop.exe）。
+     * 便携版/安装版的启动器 exe（程序根目录下的 AllInOneParser.exe）。
      * 开发运行时不满足 "runtime\bin\java.exe" 这层布局，返回 null，此时不建快捷方式。
      */
     private fun launcherPath(): String? {
         val root = currentJavaBin()?.parentFile?.parentFile ?: return null
-        val exe = File(root, "YunX-Desktop.exe")
+        val exe = File(root, "AllInOneParser.exe")
         return if (exe.isFile) exe.absolutePath else null
     }
 

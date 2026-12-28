@@ -59,7 +59,7 @@ object GitHubMirror {
     private const val PROBE_URL =
         "https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip"
 
-    private const val PROBE_UA = "YunX-Desktop"
+    private const val PROBE_UA = "AllInOneParser"
 
     /** 测速分片大小（256KB）：太小测不准，太大拖慢刷新 */
     private const val PROBE_BYTES = 256L * 1024

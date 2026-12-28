@@ -199,7 +199,7 @@ object AppContext {
     }
 
     /**
-     * 应用根目录：优先取 jpackage 注入的 `jpackage.app-path`（指向 `<root>/YunX-Desktop.exe`），
+     * 应用根目录：优先取 jpackage 注入的 `jpackage.app-path`（指向 `<root>/AllInOneParser.exe`），
      * 便携版启动器会把工作目录设为程序根目录（开发运行时为工程目录）。
      */
     private fun resolveAppRoot(): File {

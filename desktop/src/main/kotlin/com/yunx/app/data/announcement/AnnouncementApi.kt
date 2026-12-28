@@ -11,7 +11,7 @@ import org.json.JSONObject
 
 /** Git 仓库公告：列表和正文来自同一份只读 JSON，不依赖公告服务器。 */
 object AnnouncementApi {
-    const val FEED_URL = "https://raw.githubusercontent.com/chnpenn/YunX-Desktop-For-Mac/mac-port/announcements/announcements.json"
+    const val FEED_URL = "https://raw.githubusercontent.com/Quan912/allinone-parser/main/announcements/announcements.json"
     const val PAGE_SIZE = 100
 
     /** 发布者信息（供现有公告界面展示） */
@@ -79,7 +79,7 @@ object AnnouncementApi {
             try {
                 val request = Request.Builder().url(url)
                     .header("Accept", "application/json")
-                    .header("User-Agent", "YunX-Desktop")
+                    .header("User-Agent", "AllInOneParser")
                     .header("Cache-Control", "no-cache").build()
                 client().newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@withContext Result.Failure("公告文件请求失败（HTTP ${response.code}）")
@@ -136,7 +136,7 @@ object AnnouncementApi {
             require(title.isNotEmpty() && content.isNotEmpty()) { "公告标题和正文不能为空" }
             val published = json.stringOrNull("publishAt")
             require(published == null || parseIsoMillis(published) != null) { "公告发布时间格式无效" }
-            val author = json.stringOrNull("author") ?: "云析 macOS"
+            val author = json.stringOrNull("author") ?: "全能解析 macOS"
             Announcement(
                 id = id, title = title, summary = json.stringOrNull("summary").orEmpty(), content = content,
                 coverImage = json.stringOrNull("coverImage"), images = emptyList(), publishAt = published,

@@ -366,7 +366,7 @@ fun MainScreen(
     val minimizeToTray: () -> Unit = {
         // 委托给 Main.kt 的实现（含关闭请求抑制，避免 hide 触发 onCloseRequest 重跑）
         onMinimizeToTray()
-        TrayManager.showNotification("云析", "已最小化到系统托盘，下载仍在后台继续")
+        TrayManager.showNotification("全能解析", "已最小化到系统托盘，下载仍在后台继续")
     }
 
     // 监听关闭请求信号
@@ -1159,7 +1159,7 @@ fun MainScreen(
             GlobalSnackbarHost()
         }
 
-        // 关于云析：叠加覆盖层（淡入 + 轻微缩放过渡）
+        // 关于全能解析：叠加覆盖层（淡入 + 轻微缩放过渡）
         AnimatedVisibility(
             visible = showAbout,
             enter = fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.96f),
@@ -1357,7 +1357,7 @@ fun MainScreen(
 
         // 浏览器插件劫持下载询问弹窗是「独立顶层窗口」（见 BrowserHookDialogWindow，
         // 挂在 Main.kt 的 application 内），拿不到这里的 DownloadManager / scope，
-        // 所以把「交给云析下载」的处理器注册进去；窗口关闭时注销。
+        // 所以把「交给全能解析下载」的处理器注册进去；窗口关闭时注销。
         DisposableEffect(Unit) {
             BrowserHookController.onAccept = { hook, dir, threads ->
                 scope.launch {
@@ -1371,7 +1371,7 @@ fun MainScreen(
                         threads = threads
                     )
                     currentTab = MainTab.Download
-                    SnackbarController.show("已交给云析下载：${hook.fileName}（$threads 线程）")
+                    SnackbarController.show("已交给全能解析下载：${hook.fileName}（$threads 线程）")
                 }
             }
             onDispose { BrowserHookController.onAccept = null }
